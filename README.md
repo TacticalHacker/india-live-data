@@ -127,6 +127,22 @@ API button and copy the id after `/resource/` in the URL. Paste it as
 The tests use synthetic sample responses in `tests/samples/`, built from the
 documented field lists, and a fake API, so they need no key and no network.
 
+## Personal data
+
+Some feeds can carry personal data. Udyam rows hold enterprise names and
+addresses, and a sole proprietor's business name is often a person's own
+name. For now we only flag it, we don't block on it:
+
+- Keep real rows under `probe-output/` (git-ignored). Never commit them or
+  paste them into an issue or pull request; tests use synthetic data.
+- `report.md` shows one example value per column, so for Udyam it can show a
+  real name or address. Check it before you share it.
+- Claude Code flags personal data with a one-line `PI flag:` note when a
+  change touches it. The rule is in `CLAUDE.md` and the
+  `.claude/skills/personal-data-flag` skill.
+
+The latest code audit is in `docs/audit/`.
+
 ## Notes
 
 - API parameters used: `api-key`, `format=json`, `offset`, `limit`,
