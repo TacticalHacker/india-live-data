@@ -339,3 +339,29 @@ def test_client_keeps_a_callers_own_user_agent():
     session = requests.Session()
     session.headers["User-Agent"] = "my-agent/1.0"
     assert DataGovClient("k", session=session).session.headers["User-Agent"] == "my-agent/1.0"
+
+
+def test_export_writes_the_newest_sample_of_each_feed(tmp_path, capsys):
+    from pipeline.__main__ import main
+
+    def sample(run, feed, rows):
+        path = tmp_path / run / "raw" / feed / "sample.jsonl.gz"
+        path.parent.mkdir(parents=True)
+        with gzip.open(path, "wt", encoding="utf-8") as fh:
+            fh.writelines(json.dumps(r) + "\n" for r in rows)
+
+    sample("20261218-100000", "air-quality", [{"city": "old"}])
+    sample("20261218-200000", "air-quality", [{"city": "Arrah", "avg": "199"}, {"city": "पटना"}])
+    sample("20261218-100000", "lgd-states", [{"state": "Bihar"}])
+
+    assert main(["export", "--out", str(tmp_path)]) == 0
+    aq = (tmp_path / "csv" / "air-quality.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert aq == ["city,avg", "Arrah,199", "पटना,"]
+    assert (tmp_path / "csv" / "lgd-states.csv").exists()
+
+
+def test_export_without_samples_says_to_probe_first(tmp_path, capsys):
+    from pipeline.__main__ import main
+
+    assert main(["export", "--out", str(tmp_path)]) == 1
+    assert "run probe" in capsys.readouterr().out

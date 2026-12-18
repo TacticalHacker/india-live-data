@@ -1,7 +1,10 @@
-"""Command line: python -m pipeline {check,probe,find} ..."""
+"""Command line: python -m pipeline {check,probe,find,export} ..."""
 from __future__ import annotations
 
 import argparse
+import csv
+import gzip
+import json
 import os
 import sys
 from datetime import datetime
@@ -100,6 +103,37 @@ def cmd_find(args) -> int:
     return 0
 
 
+def cmd_export(args) -> int:
+    """Write the newest saved sample of each feed as a CSV that Excel opens."""
+    root = Path(args.out)
+    newest: dict[str, Path] = {}
+    # Run folders are named by time, so sorting them puts the newest last.
+    for path in sorted(root.glob("*/raw/*/sample.jsonl.gz")):
+        newest[path.parent.name] = path
+    if not newest:
+        print(f"No samples under {root}. Run 'run probe' first.")
+        return 1
+    out_dir = root / "csv"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for feed, path in sorted(newest.items()):
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            rows = [json.loads(line) for line in fh if line.strip()]
+        columns: list[str] = []
+        for row in rows:
+            columns += [k for k in row if k not in columns]
+        target = out_dir / f"{feed}.csv"
+        # utf-8-sig so Excel shows Hindi and other scripts correctly.
+        with open(target, "w", encoding="utf-8-sig", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=columns)
+            writer.writeheader()
+            writer.writerows(rows)
+        print(f"{target}  {len(rows)} rows, from run {path.parents[2].name}")
+    if "udyam-registrations" in newest:
+        print("\nudyam-registrations.csv holds enterprise names and addresses: keep it private.")
+    print(f"\nOpen the files in Excel, or open the folder with: start {out_dir}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m pipeline", description=__doc__)
     p.add_argument("--feeds-dir", default=str(FEEDS_DIR))
@@ -123,6 +157,10 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--page-size", type=int, default=500)
     f.add_argument("--max-matches", type=int, default=20)
     f.set_defaults(func=cmd_find)
+
+    e = sub.add_parser("export", help="write the newest sample of each feed as CSV for Excel")
+    e.add_argument("--out", default="probe-output", help="the probe's output folder")
+    e.set_defaults(func=cmd_export)
 
     args = p.parse_args(argv)
     # A Windows console may not be able to show every character in a dataset title.

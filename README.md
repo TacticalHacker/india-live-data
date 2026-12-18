@@ -91,6 +91,8 @@ issue or pull request.
 - `probe`: measures every feed that has a resource id. Add a feed name to
   measure one, or pass any data.gov.in resource id.
 - `find`: searches the data.gov.in catalogue by title words.
+- `export`: writes the newest saved sample of each feed to
+  `probe-output/csv/<feed>.csv`, which Excel opens. No key or network needed.
 
 Two feeds take about 16 requests, so a probe run takes a minute or two.
 Results go to `probe-output/<run time>/`:
