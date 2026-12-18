@@ -2,11 +2,8 @@
 name: lgd-states
 title: Local Government Directory (LGD) - States
 provider: Ministry of Panchayati Raj (LGD)
-# TODO: resource id not confirmed yet. Find it with:
-#   python -m pipeline find local government directory
-# or open https://www.data.gov.in/resource/local-government-directory-lgd-states ,
-# press the API button, and copy the id from the URL after /resource/.
-resource_id: TODO
+# Resource id found with `find` on 2026-12-18; the title matches.
+resource_id: a71e60f0-a21d-43de-a6c5-fa5d21600cdb
 schedule: daily
 stale_after: 7d
 natural_key: []
