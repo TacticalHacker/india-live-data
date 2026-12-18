@@ -15,6 +15,7 @@ import requests
 
 from pipeline.api import ApiError, DataGovClient, redact
 from pipeline.config import FEEDS_DIR, Feed, load_feeds
+from pipeline.envfile import load_env_file, parse_env_file
 from pipeline.probe import (check_reachability, probe_feed, profile_sample, save_results,
                             write_jsonl_gz)
 from tests.fakeapi import FakeApi, FakeResponse, FakeSession, load_sample, make_dataset
@@ -237,9 +238,11 @@ def local_server():
     server.shutdown()
 
 
-def _run(args, base, tmp_path, key=KEY):
+def _run(args, base, tmp_path, key=KEY, env_file=None):
     env = {**os.environ, "DATAGOV_BASE_URL": base, "NO_PROXY": "127.0.0.1",
-           "no_proxy": "127.0.0.1"}
+           "no_proxy": "127.0.0.1",
+           # Never read a real .env from the repo folder during tests.
+           "DATAGOV_ENV_FILE": str(env_file or tmp_path / "no-such.env")}
     env.pop("DATAGOV_API_KEY", None)
     if key:
         env["DATAGOV_API_KEY"] = key
@@ -276,3 +279,49 @@ def test_metadata_falls_back_to_one_row_when_limit_zero_refused(tmp_path):
     res = probe_feed(make_client(api), feed("air-quality"), tmp_path, log=lambda m: None)
     assert res["reachable"] and res["total"] == 1500
     assert "limit=1&" in api.calls[1] or api.calls[1].endswith("limit=1")
+
+
+# --- .env file ------------------------------------------------------------------------
+
+def test_parse_env_file(tmp_path):
+    f = tmp_path / ".env"
+    f.write_text("\ufeff# comment\n\nDATAGOV_API_KEY=abc123\nexport A=1\nB = \"two words\"\n"
+                 "C='x'\nD=val # note\nnot a setting\n", encoding="utf-8")
+    assert parse_env_file(f) == {"DATAGOV_API_KEY": "abc123", "A": "1", "B": "two words",
+                                 "C": "x", "D": "val"}
+
+
+def test_env_file_does_not_override_set_variable(tmp_path, monkeypatch):
+    f = tmp_path / ".env"
+    f.write_text("DATAGOV_API_KEY=from-file\nOTHER_SETTING=x\n")
+    monkeypatch.setenv("DATAGOV_API_KEY", "from-shell")
+    monkeypatch.delenv("OTHER_SETTING", raising=False)
+    assert load_env_file(f) == f
+    assert os.environ["DATAGOV_API_KEY"] == "from-shell"
+    assert os.environ["OTHER_SETTING"] == "x"
+
+
+def test_missing_env_file_is_fine(tmp_path):
+    assert load_env_file(tmp_path / "nope.env") is None
+
+
+def test_env_example_is_committed_and_env_is_ignored():
+    assert "DATAGOV_API_KEY=your-key-here" in (ROOT / ".env.example").read_text()
+    ignored = (ROOT / ".gitignore").read_text().split()
+    assert ".env" in ignored and "!.env.example" in ignored
+
+
+def test_cli_reads_key_from_env_file(local_server, tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"DATAGOV_API_KEY={KEY}\n")
+    p = _run(["probe", "air-quality", "--out", str(tmp_path / "out")], local_server, tmp_path,
+             key=None, env_file=env_file)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert KEY not in p.stdout
+
+
+def test_cli_rejects_placeholder_key(local_server, tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("DATAGOV_API_KEY=your-key-here\n")
+    p = _run(["probe"], local_server, tmp_path, key=None, env_file=env_file)
+    assert p.returncode != 0 and "Copy .env.example to .env" in p.stderr
