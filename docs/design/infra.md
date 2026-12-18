@@ -1,0 +1,141 @@
+# Infrastructure design (first version)
+
+Status: proposed, 18 December 2026. Nothing is deployed yet. This is the plan the
+`sst.config.ts` in this repo follows; change both together.
+
+## In one paragraph
+
+A small Python job runs once a day in AWS Lambda in Mumbai. It downloads one
+data.gov.in feed in full, tidies it with DuckDB, and uploads Parquet, CSV and a
+small JSON manifest to a public Cloudflare R2 bucket. SST describes all of it in
+one TypeScript file, `sst.config.ts`. The job itself is the same Python CLI we
+run on our laptops, so the Lambda is only a thin wrapper.
+
+```mermaid
+flowchart LR
+    S["EventBridge Scheduler<br/>07:30 IST daily<br/>(SST CronV2)"] --> L
+    subgraph AWS["AWS ap-south-1 (Mumbai)"]
+        L["Lambda, Python 3.12<br/>functions/.../daily.py"] --> P["pipeline.publish<br/>(same code as the CLI)"]
+        P --> D["DuckDB in /tmp<br/>types, NULLs, fetched_at"]
+        SEC["SST secrets<br/>API key, R2 token"] -.-> L
+    end
+    P -- "HTTPS, 1 request/s" --> G["api.data.gov.in<br/>(answers Indian IPs only)"]
+    D --> F["Parquet + CSV + manifest"]
+    F -- "S3 API" --> R2["Cloudflare R2 bucket<br/>dated copies + latest.*"]
+    R2 --> U["Anyone: Excel, DuckDB,<br/>pandas, curl"]
+    LAP["Laptop<br/>python -m pipeline publish"] -. "backfills, debugging" .-> R2
+```
+
+## Decisions
+
+| Question | Choice | Why |
+|---|---|---|
+| Server or serverless | **Serverless (Lambda)** | The job runs for about a minute a day and sits idle the rest. Lambda costs nothing at this size and there is no box to patch or watch. |
+| Infra tool | **SST v4** (TypeScript config) | One file describes AWS and Cloudflare together. Roshan already used SST for the DCGAN site. The config is TypeScript, but all pipeline code stays Python, so Nikhil never has to touch it. |
+| Region | **AWS ap-south-1 (Mumbai)** | data.gov.in blocks requests from outside India, so the fetcher has to run on an Indian network. GitHub Actions runners are outside India and can't fetch. |
+| Schedule | **Daily, 07:30 IST** (SST `CronV2` with `timezone: Asia/Kolkata`) | A daily snapshot is enough to start. Air quality changes hourly; moving to hourly is a one-line change (open question below). |
+| Code shape | **Python CLI with a thin Lambda wrapper** | `python -m pipeline publish air-quality` does the work anywhere. `functions/src/ild_functions/daily.py` only reads settings and calls it. Bugs can be reproduced on a laptop. |
+| Processing | **DuckDB** | Already used by the probe. Reads the API's JSON, gives each column a real type (number, date, timestamp, text), turns `NA` into NULL and writes Parquet and CSV, with no pandas. |
+| Output format | **Parquet + CSV + JSON manifest** | Parquet for data tools, CSV (with a UTF-8 BOM) for Excel, manifest for row counts, column types and the credit line. |
+| Storage | **Cloudflare R2** | S3-compatible and no fees for downloads, which is the main cost of a public mirror. The bucket is created from `sst.config.ts`. |
+| Public access | **r2.dev address, production stage only** | The simplest way to make files public. Other stages (`sst dev`, personal stages) stay private. |
+| Lambda packaging | **zip, x86_64** | SST builds Python Lambdas from a uv workspace and installs Linux wheels for the Lambda runtime (manylinux_2_28 for Python 3.12) even when deploying from a Mac. DuckDB and boto3 fit well under the 250 MB unzipped limit. If that ever fails, switch to `python: { container: true }` (needs Docker). |
+
+What we didn't pick:
+
+- **Lightsail** (about $5 a month): easy cron and no time limit, but a server that is idle almost all day and needs updates and watching.
+- **GitHub Actions**: free and simple, but its runners are outside India, so data.gov.in won't answer.
+- **Supabase or another database**: nobody needs to query live; plain files are cheaper, faster and easier to download.
+- **S3 for public files**: works, but AWS charges for every GB downloaded. R2 doesn't.
+
+## Files in the bucket
+
+```
+air-quality/
+  latest.parquet   latest.csv   latest.json          <- overwritten each run
+  2026/12/18/air-quality-20261218T020000Z.parquet  <- dated copies, never overwritten
+  2026/12/18/air-quality-20261218T020000Z.csv
+  2026/12/18/air-quality-20261218T020000Z.json
+```
+
+Dated copies are uploaded first and `latest.*` last, so `latest` never points at
+a half-finished run. `latest.*` gets a short cache time (5 minutes).
+
+Each row gets a `fetched_at` column (UTC). Values are as published, with types
+parsed; nothing is renamed or dropped.
+
+## Credit and licence
+
+data.gov.in data is published under the Government Open Data License - India
+(GODL), which asks for the provider, source, licence and a link to the data. Every
+run writes this credit line into the manifest (`credit`) and into the Parquet
+file's metadata (`source`, `licence`). The CSV stays a plain table, so its credit
+is in the manifest next to it. Example:
+
+> Source: Central Pollution Control Board (CPCB), "Real-time Air Quality Index from
+> various locations", Open Government Data Platform India (data.gov.in),
+> https://api.data.gov.in/resource/3b01bcb8-0b14-4abf-b6f2-c1bfd384ba69. Licence:
+> Government Open Data License - India (GODL), ...
+
+## Personal data
+
+Udyam rows hold enterprise names and addresses, and a sole proprietor's business
+name is often a person's name. GODL also doesn't cover personal information. So:
+
+- `feeds/udyam-registrations.yaml` has `public: false`, and `pipeline.publish`
+  refuses any such feed before making a single request. It can't reach the bucket.
+- The daily job also stops if a feed has more than 200,000 rows (Udyam has 47 million).
+- Air quality (station readings) and mandi prices (market prices) hold no personal
+  data, so they are the first feeds to publish.
+
+## Secrets
+
+| Secret | Where it lives | How it's set |
+|---|---|---|
+| `DatagovApiKey` | SST secret (encrypted in the app's state in our AWS account) | `npx sst secret set DatagovApiKey ... --stage production` |
+| `R2AccessKeyId`, `R2SecretAccessKey` | SST secrets | an R2 API token with Object Read & Write on this bucket only |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_DEFAULT_ACCOUNT_ID` | the deployer's shell only | used by SST to create the bucket |
+| AWS credentials | the deployer's AWS profile | used by SST to deploy |
+
+None of these are ever committed. The Lambda receives the secrets as environment
+variables, which anyone with Lambda console access in the account can read. That's
+acceptable for two people; see the open questions.
+
+## Backfills and big jobs
+
+Lambda stops at 15 minutes, and the job is set to 5. Anything big runs on a laptop
+in India with the same command:
+
+```bash
+python -m pipeline publish mandi-prices --upload --max-rows 500000
+```
+
+Note that data.gov.in only serves current data, so there is no history to backfill
+for most feeds; our history starts with the first run.
+
+## Cost (estimate)
+
+At one feed a day, every part sits inside a free tier, so we expect about **$0 a
+month**, and well under $1 with all public feeds. These are estimates from list
+prices, not checked against a bill:
+
+- Lambda: about 1 minute at 1 GB a day, roughly 2,000 GB-seconds a month (free tier: 400,000).
+- EventBridge Scheduler: 30 invocations a month (free tier: 14 million).
+- R2: under 1 GB a year for air quality (10 GB a month free; downloads always free).
+- AWS data out to R2: a few MB a day.
+- CloudWatch Logs: a few KB a day.
+
+## Open questions
+
+1. **Does data.gov.in answer from AWS Mumbai?** It blocks non-Indian networks; it
+   may also block cloud IP ranges. Check with one test run right after the first
+   deploy. If it refuses, fall back to Lightsail in Mumbai or a laptop job.
+2. **Hourly air quality?** The feed changes every hour. Hourly runs cost about the
+   same (still free tier). Changing `schedule` to `rate(1 hour)` is enough.
+3. **Custom domain** (for example `data.tacticalhacker...`) instead of r2.dev, which is
+   rate limited and meant for light use. Needs a Cloudflare zone we own.
+4. **Secrets in env vars or SST links?** SST links keep secrets encrypted in the
+   function bundle but need the `sst-sdk` Python package (installed from git).
+5. **Alerts**: a failed run today only shows in CloudWatch. An alarm on Lambda
+   errors to email would tell us when a feed breaks.
+6. **Which feed next?** Mandi prices (about 18,000 rows, daily) is the obvious second.
