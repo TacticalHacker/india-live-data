@@ -1,5 +1,25 @@
 # India Live Data: feed probe (milestone M0)
 
+## Why this repo
+
+India's government publishes a lot of useful live data on
+[data.gov.in](https://data.gov.in): air pollution levels, crop prices at
+markets, new businesses registering, and lists of states and districts. But it
+is hard to use. You need an API key, the site is slow and often fails, it
+blocks people outside India, and it only shows today's numbers, so yesterday's
+are gone.
+
+This repo will be a free mirror of that data. Every day it will download the
+data, tidy it up, and publish plain files that anyone can download and open in
+Excel or a data tool, with no sign-up. Because it keeps a copy of each day, it
+also builds up a history that nobody else keeps, for questions like "how did
+onion prices move this month?" or "which city's air got worse this week?"
+
+So far it can only test whether each feed can be fetched and save samples.
+Collecting and publishing every day comes next.
+
+## The probe
+
 This is the first piece of `india-live-data`: a probe you run on your own PC to
 measure each data.gov.in feed before the real pipeline is built. The folder
 uses the planned repo layout (`feeds/`, `pipeline/`, `tests/`), so the full
@@ -19,15 +39,16 @@ errors with backoff, and reads your API key from a `.env` file or an environment
 
 ## Feeds
 
-| Feed | Config | Resource id |
+| Feed | Config | Rows (probe, 18 Dec 2026) |
 |---|---|---|
-| Real-time air quality (CPCB) | `feeds/air-quality.yaml` | set, from the plan |
-| Mandi prices, current daily (Agmarknet) | `feeds/mandi-prices.yaml` | set, the id other projects use; the probe confirms it |
-| Udyam new registrations | `feeds/udyam-registrations.yaml` | **TODO**, find it with `find` below |
-| LGD states | `feeds/lgd-states.yaml` | **TODO** |
-| LGD districts | `feeds/lgd-districts.yaml` | **TODO** |
+| Real-time air quality (CPCB) | `feeds/air-quality.yaml` | 3,997 |
+| Mandi prices, current daily (Agmarknet) | `feeds/mandi-prices.yaml` | 17,598 |
+| Udyam new registrations | `feeds/udyam-registrations.yaml` | 47,223,815 |
+| LGD states | `feeds/lgd-states.yaml` | 36 |
+| LGD districts | `feeds/lgd-districts.yaml` | 785 |
 
-Feeds marked TODO are skipped until you fill in the id.
+Every feed has its resource id. A feed whose `resource_id` is not set is
+skipped.
 
 ## Setup on Windows (cmd)
 
@@ -104,7 +125,7 @@ Results go to `probe-output/<run time>/`:
 
 Keep `raw/` private. The Udyam sample can hold enterprise names and addresses.
 
-## Fill in the missing ids
+## Find a resource id for a new feed
 
 ```bat
 run find udyam
@@ -115,7 +136,7 @@ run find local government directory
 and prints each match's resource id and fields. Add `--pages 40` to search
 further back. You can also open the resource page on data.gov.in, press the
 API button and copy the id after `/resource/` in the URL. Paste it as
-`resource_id:` in the feed's YAML file, then run
+`resource_id:` in the feed's YAML file, then probe it, for example
 `run probe udyam-registrations`.
 
 ## Tests
