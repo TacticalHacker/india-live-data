@@ -1,0 +1,23 @@
+{
+  "_note": "Synthetic sample built from the documented Agmarknet field list. Values are made up.",
+  "index_name": "9ef84268-d588-465a-a308-a864a43d0070",
+  "title": "Current Daily Price of Various Commodities from Various Markets (Mandi)",
+  "updated_date": "2026-12-18T10:15:00Z",
+  "field": [
+    {"id": "state", "name": "state", "type": "keyword"},
+    {"id": "district", "name": "district", "type": "keyword"},
+    {"id": "market", "name": "market", "type": "keyword"},
+    {"id": "commodity", "name": "commodity", "type": "keyword"},
+    {"id": "variety", "name": "variety", "type": "keyword"},
+    {"id": "grade", "name": "grade", "type": "keyword"},
+    {"id": "arrival_date", "name": "arrival_date", "type": "date"},
+    {"id": "min_price", "name": "min_price", "type": "double"},
+    {"id": "max_price", "name": "max_price", "type": "double"},
+    {"id": "modal_price", "name": "modal_price", "type": "double"}
+  ],
+  "records": [
+    {"market": "Udupi APMC", "state": "Karnataka", "district": "Udupi", "commodity": "Arecanut(Betelnut/Supari)", "variety": "Rashi", "grade": "FAQ", "arrival_date": "18/12/2026", "min_price": "42000", "max_price": "48500", "modal_price": "46000"},
+    {"market": "Binny Mill (F&V), Bangalore", "state": "Karnataka", "district": "Bangalore", "commodity": "Tomato", "variety": "Local", "grade": "FAQ", "arrival_date": "18/12/2026", "min_price": "800", "max_price": "1600", "modal_price": "1200"},
+    {"market": "Lasalgaon", "state": "Maharashtra", "district": "Nashik", "commodity": "Onion", "variety": "Red", "grade": "FAQ", "arrival_date": "18/12/2026", "min_price": "1500", "max_price": "2650", "modal_price": "2300"}
+  ]
+}

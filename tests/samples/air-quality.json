@@ -1,0 +1,25 @@
+{
+  "_note": "Synthetic sample built from the documented CPCB field list. Values are made up.",
+  "index_name": "3b01bcb8-0b14-4abf-b6f2-c1bfd384ba69",
+  "title": "Real-time Air Quality Index from various locations",
+  "updated_date": "2026-12-18T19:30:00Z",
+  "field": [
+    {"id": "country", "name": "country", "type": "keyword"},
+    {"id": "state", "name": "state", "type": "keyword"},
+    {"id": "city", "name": "city", "type": "keyword"},
+    {"id": "station", "name": "station", "type": "keyword"},
+    {"id": "last_update", "name": "last_update", "type": "date"},
+    {"id": "latitude", "name": "latitude", "type": "double"},
+    {"id": "longitude", "name": "longitude", "type": "double"},
+    {"id": "pollutant_id", "name": "pollutant_id", "type": "keyword"},
+    {"id": "min_value", "name": "min_value", "type": "double"},
+    {"id": "max_value", "name": "max_value", "type": "double"},
+    {"id": "avg_value", "name": "avg_value", "type": "double"}
+  ],
+  "records": [
+    {"station": "Hebbal, Bengaluru - KSPCB", "country": "India", "state": "Karnataka", "city": "Bengaluru", "last_update": "18-12-2026 19:00:00", "latitude": "13.029152", "longitude": "77.585901", "pollutant_id": "PM2.5", "min_value": "21", "max_value": "88", "avg_value": "47"},
+    {"station": "Hebbal, Bengaluru - KSPCB", "country": "India", "state": "Karnataka", "city": "Bengaluru", "last_update": "18-12-2026 19:00:00", "latitude": "13.029152", "longitude": "77.585901", "pollutant_id": "NO2", "min_value": "NA", "max_value": "NA", "avg_value": "NA"},
+    {"station": "Anand Vihar, Delhi - DPCC", "country": "India", "state": "Delhi", "city": "Delhi", "last_update": "18-12-2026 19:00:00", "latitude": "28.647622", "longitude": "77.315809", "pollutant_id": "PM10", "min_value": "180", "max_value": "412", "avg_value": "296"},
+    {"station": "Manipal, Udupi - KSPCB", "country": "India", "state": "Karnataka", "city": "Udupi", "last_update": "18-12-2026 18:00:00", "latitude": "13.352", "longitude": "74.786", "pollutant_id": "OZONE", "min_value": "12", "max_value": "40", "avg_value": "26"}
+  ]
+}

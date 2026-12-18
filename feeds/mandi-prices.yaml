@@ -1,0 +1,10 @@
+# Current daily wholesale prices from mandis (Agmarknet, via data.gov.in).
+name: mandi-prices
+title: Current Daily Price of Various Commodities from Various Markets (Mandi)
+provider: Directorate of Marketing and Inspection (Agmarknet)
+# Widely used by other open projects for this feed. Not yet confirmed live:
+# the probe confirms it by printing the title the API returns.
+resource_id: 9ef84268-d588-465a-a308-a864a43d0070
+schedule: daily
+stale_after: 2d
+natural_key: [state, district, market, commodity, variety, grade, arrival_date]

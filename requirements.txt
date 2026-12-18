@@ -1,0 +1,4 @@
+# India Live Data: probe and pipeline dependencies
+requests>=2.31
+duckdb>=1.1
+PyYAML>=6.0

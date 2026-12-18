@@ -1,0 +1,128 @@
+"""Command line: python -m pipeline {check,probe,find} ..."""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from .api import DEFAULT_BASE_URL, ApiError, DataGovClient
+from .config import FEEDS_DIR, UUID_RE, Feed, load_feeds
+from .probe import DEFAULT_PAGE_SIZES, check_reachability, probe_feed, save_results
+
+KEY_ENV = "DATAGOV_API_KEY"
+
+
+def _client(args, need_key: bool) -> DataGovClient:
+    key = os.environ.get(KEY_ENV, "").strip() or None
+    if need_key and not key:
+        sys.exit(f"{KEY_ENV} is not set. See README.md, 'Set your API key'.")
+    base = os.environ.get("DATAGOV_BASE_URL", DEFAULT_BASE_URL)
+    return DataGovClient(key, base_url=base, min_interval=args.interval,
+                         log=lambda m: print(m, flush=True))
+
+
+def cmd_check(args) -> int:
+    feeds = load_feeds(Path(args.feeds_dir))
+    client = _client(args, need_key=False)
+    rows = check_reachability(client, feeds.get("air-quality"))
+    good = True
+    for r in rows:
+        mark = {True: "OK  ", False: "FAIL", None: "SKIP"}[r["ok"]]
+        detail = r.get("detail") or f"{r.get('kind')}: {r.get('message', '')[:120]}"
+        secs = f" ({r['seconds']}s)" if r.get("seconds") is not None else ""
+        print(f"{mark} {r['check']}{secs}: {detail}")
+        good = good and r["ok"] is not False
+    if not good:
+        print("\nThe API did not answer from this machine. If this is a timeout or a refused "
+              "connection, check that you are on an Indian network without a VPN.")
+    return 0 if good else 1
+
+
+def cmd_probe(args) -> int:
+    feeds = load_feeds(Path(args.feeds_dir))
+    selected: list[Feed] = []
+    for name in args.feeds or []:
+        if UUID_RE.match(name):
+            selected.append(Feed(name=f"adhoc-{name[:8]}", title="", resource_id=name))
+        elif name in feeds:
+            selected.append(feeds[name])
+        else:
+            sys.exit(f"Unknown feed {name!r}. Known: {', '.join(feeds)} (or pass a resource id)")
+    if not selected:
+        selected = list(feeds.values())
+    sizes = tuple(int(s) for s in args.page_sizes.split(","))
+    client = _client(args, need_key=True)
+    run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out_dir = Path(args.out) / run_id
+    results = []
+    for feed in selected:
+        results.append(probe_feed(client, feed, out_dir, page_sizes=sizes,
+                                  timing_pages=args.timing_pages))
+    md, js = save_results(out_dir, results, run_id)
+    print(f"\n{client.requests_made} requests made. Report: {md}\nDetails: {js}")
+    print(md.read_text(encoding="utf-8").split("\n## ")[0])
+    return 0 if all(r.get("reachable") or r.get("skipped") for r in results) else 1
+
+
+def cmd_find(args) -> int:
+    client = _client(args, need_key=True)
+    words = [w.lower() for w in args.words]
+    found = 0
+    for page in range(args.pages):
+        try:
+            r = client.lists(offset=page * args.page_size, limit=args.page_size)
+        except ApiError as e:
+            print(f"Catalogue request failed: {e.kind}: {e.args[0][:150]}")
+            return 1
+        recs = r.records
+        if not recs:
+            break
+        for rec in recs:
+            title = str(rec.get("title") or "")
+            if all(w in title.lower() for w in words):
+                found += 1
+                fields = ", ".join(str(f.get("id")) for f in rec.get("field") or []
+                                   if isinstance(f, dict))
+                print(f"{rec.get('index_name')}  {title}\n    updated {rec.get('updated_date')}; "
+                      f"fields: {fields[:200]}")
+                if found >= args.max_matches:
+                    return 0
+        print(f"(searched {(page + 1) * args.page_size} of {r.total} resources, newest updates first)",
+              flush=True)
+    if not found:
+        print("No title matched. Try fewer words, or more pages with --pages.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="python -m pipeline", description=__doc__)
+    p.add_argument("--feeds-dir", default=str(FEEDS_DIR))
+    p.add_argument("--interval", type=float, default=1.0,
+                   help="seconds between requests (default 1.0, please keep it polite)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    c = sub.add_parser("check", help="one quick request: can this machine reach the API?")
+    c.set_defaults(func=cmd_check)
+
+    pr = sub.add_parser("probe", help="measure feeds (all configured feeds if none named)")
+    pr.add_argument("feeds", nargs="*", help="feed names from feeds/, or a resource id")
+    pr.add_argument("--page-sizes", default=",".join(map(str, DEFAULT_PAGE_SIZES)))
+    pr.add_argument("--timing-pages", type=int, default=3)
+    pr.add_argument("--out", default="probe-output")
+    pr.set_defaults(func=cmd_probe)
+
+    f = sub.add_parser("find", help="search the data.gov.in catalogue by title words")
+    f.add_argument("words", nargs="+")
+    f.add_argument("--pages", type=int, default=10)
+    f.add_argument("--page-size", type=int, default=500)
+    f.add_argument("--max-matches", type=int, default=20)
+    f.set_defaults(func=cmd_find)
+
+    args = p.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

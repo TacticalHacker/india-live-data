@@ -1,0 +1,9 @@
+# Real-time air quality, one row per station and pollutant.
+name: air-quality
+title: Real-time Air Quality Index from various locations
+provider: Central Pollution Control Board (CPCB)
+resource_id: 3b01bcb8-0b14-4abf-b6f2-c1bfd384ba69
+schedule: hourly
+stale_after: 3h
+# Natural key, used by the probe to look for duplicate rows in a sample page.
+natural_key: [station, pollutant_id, last_update]
