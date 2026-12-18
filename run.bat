@@ -22,6 +22,7 @@ echo Commands:
 echo   check              see whether api.data.gov.in answers (no key needed)
 echo   probe [feed]       measure every feed, or one: run probe air-quality
 echo   find ^<words^>       search the data.gov.in catalogue: run find udyam
+echo   export             save each feed's newest sample as CSV for Excel
 echo.
 echo Add -h after a command for its options, for example: run probe -h
 echo Reports go to probe-output\^<run time^>\report.md
