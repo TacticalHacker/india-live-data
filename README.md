@@ -15,7 +15,7 @@ For each feed the probe reports:
 - duplicate natural keys in a sample page
 
 It waits at least 1 second between requests, retries timeouts and server
-errors with backoff, and reads your API key only from an environment variable.
+errors with backoff, and reads your API key from a `.env` file or an environment variable.
 
 ## Feeds
 
@@ -29,67 +29,71 @@ errors with backoff, and reads your API key only from an environment variable.
 
 Feeds marked TODO are skipped until you fill in the id.
 
+## Setup on Windows (cmd)
+
+You need Python 3.10 or newer from python.org (tick "Add python.exe to PATH").
+
+```bat
+cd C:\_NIKHIL\CODE\india-live-data
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+copy .env.example .env
+notepad .env
+```
+
+In Notepad, replace `your-key-here` with your data.gov.in key and save. The
+file then holds one line:
+
+```
+DATAGOV_API_KEY=<your key>
+```
+
+`.env` is in `.gitignore`, so git never commits it. A `DATAGOV_API_KEY`
+already set in the environment wins over the file.
+
+After that, `run.bat` does the rest. It uses the folder's `.venv`, so there is
+nothing to activate:
+
+```bat
+run check
+run probe
+run probe air-quality
+run find udyam
+```
+
 ## Setup in WSL (Ubuntu)
 
-1. Clone the repo. From WSL your Windows folder `C:\_NIKHIL\CODE\india-live-data` is
-   `/mnt/c/_NIKHIL/CODE/india-live-data`:
-
-   ```bash
-   git clone https://github.com/TacticalHacker/india-live-data.git /mnt/c/_NIKHIL/CODE/india-live-data
-   cd /mnt/c/_NIKHIL/CODE/india-live-data
-   ```
-
-2. Make a Python environment and install the packages:
-
-   ```bash
-   sudo apt update && sudo apt install -y python3-venv git
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements-dev.txt
-   ```
-
-   Run `source .venv/bin/activate` again whenever you open a new terminal.
-
-3. Check that your PC can reach the API. This needs no key:
-
-   ```bash
-   python -m pipeline check
-   ```
-
-   `OK catalogue (no key)` means the API answers from your network. A timeout
-   or refused connection usually means a VPN or a non-Indian network is in the way.
-
-## Set your API key
-
-Get a key from your data.gov.in account (sign in, open your account page and
-generate the API key there). Then set it for this terminal without saving it in your
-shell history:
+From WSL your Windows folder `C:\_NIKHIL\CODE\india-live-data` is
+`/mnt/c/_NIKHIL/CODE/india-live-data`. Use a separate virtual environment from
+the Windows one, because a `.venv` made on Windows doesn't run in Linux:
 
 ```bash
-read -rsp "data.gov.in API key: " DATAGOV_API_KEY && export DATAGOV_API_KEY && echo
+cd /mnt/c/_NIKHIL/CODE/india-live-data
+sudo apt update && sudo apt install -y python3-venv
+python3 -m venv .venv-wsl
+source .venv-wsl/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env    # then put your key in .env
+python -m pipeline check
 ```
 
-To keep it across terminals, save it in a file only you can read:
+## Get an API key
 
-```bash
-mkdir -p ~/.config/india-live-data
-read -rsp "data.gov.in API key: " K && printf 'export DATAGOV_API_KEY=%s\n' "$K" > ~/.config/india-live-data/env && unset K && echo
-chmod 600 ~/.config/india-live-data/env
-source ~/.config/india-live-data/env
-```
+Sign in at data.gov.in, open your account page and generate the API key
+there. Put it in `.env` as above. Never commit the key or paste it into an
+issue or pull request.
 
-Never commit the key. `.env` and `probe-output/` are already in `.gitignore`.
+## What the commands do
 
-## Run the probe
+- `check`: one quick request to see whether the API answers from your
+  network. It needs no key. A timeout or refused connection usually means a
+  VPN or a non-Indian network is in the way.
+- `probe`: measures every feed that has a resource id. Add a feed name to
+  measure one, or pass any data.gov.in resource id.
+- `find`: searches the data.gov.in catalogue by title words.
 
-```bash
-python -m pipeline probe                    # every feed with an id
-python -m pipeline probe air-quality        # one feed
-python -m pipeline probe <resource-id>      # any data.gov.in resource
-```
-
-Two feeds take about 16 requests, so a minute or two. Results go to
-`probe-output/<run time>/`:
+Two feeds take about 16 requests, so a probe run takes a minute or two.
+Results go to `probe-output/<run time>/`:
 
 - `report.md`: the summary to read (and to share; it never contains your key)
 - `report.json`: everything measured
@@ -100,9 +104,9 @@ Keep `raw/` private. The Udyam sample can hold enterprise names and addresses.
 
 ## Fill in the missing ids
 
-```bash
-python -m pipeline find udyam
-python -m pipeline find local government directory
+```bat
+run find udyam
+run find local government directory
 ```
 
 `find` searches the data.gov.in catalogue by title words, newest updates first,
@@ -110,12 +114,12 @@ and prints each match's resource id and fields. Add `--pages 40` to search
 further back. You can also open the resource page on data.gov.in, press the
 API button and copy the id after `/resource/` in the URL. Paste it as
 `resource_id:` in the feed's YAML file, then run
-`python -m pipeline probe udyam-registrations`.
+`run probe udyam-registrations`.
 
 ## Tests
 
-```bash
-python -m pytest -q
+```bat
+.venv\Scripts\python.exe -m pytest -q
 ```
 
 The tests use synthetic sample responses in `tests/samples/`, built from the
@@ -128,5 +132,7 @@ documented field lists, and a fake API, so they need no key and no network.
   resource refuses that, the probe asks for one row instead.
 - The `check` and `find` commands use the `/lists` catalogue endpoint, as the
   open-source `datagovindia` package does. It isn't in data.gov.in's own docs.
+- On Windows, `run.bat` is a shortcut for `.venv\Scripts\python.exe -m pipeline`,
+  so `run check` and `python -m pipeline check` do the same thing.
 - Options: `--interval 2` for a slower pace, `--page-sizes 1000,2000` to try
   fewer sizes, `--timing-pages 5` to time more pages.

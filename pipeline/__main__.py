@@ -9,17 +9,21 @@ from pathlib import Path
 
 from .api import DEFAULT_BASE_URL, ApiError, DataGovClient
 from .config import FEEDS_DIR, UUID_RE, Feed, load_feeds
+from .envfile import PLACEHOLDER_VALUES, load_env_file
 from .probe import DEFAULT_PAGE_SIZES, check_reachability, probe_feed, save_results
 
 KEY_ENV = "DATAGOV_API_KEY"
 
 
 def _client(args, need_key: bool) -> DataGovClient:
-    key = os.environ.get(KEY_ENV, "").strip() or None
+    key = os.environ.get(KEY_ENV, "").strip()
+    if key.lower() in PLACEHOLDER_VALUES:
+        key = ""
     if need_key and not key:
-        sys.exit(f"{KEY_ENV} is not set. See README.md, 'Set your API key'.")
+        sys.exit(f"{KEY_ENV} is not set. Copy .env.example to .env and put your key in it "
+                 "(see README.md, 'Set your API key').")
     base = os.environ.get("DATAGOV_BASE_URL", DEFAULT_BASE_URL)
-    return DataGovClient(key, base_url=base, min_interval=args.interval,
+    return DataGovClient(key or None, base_url=base, min_interval=args.interval,
                          log=lambda m: print(m, flush=True))
 
 
@@ -121,6 +125,11 @@ def main(argv: list[str] | None = None) -> int:
     f.set_defaults(func=cmd_find)
 
     args = p.parse_args(argv)
+    # A Windows console may not be able to show every character in a dataset title.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+    load_env_file()
     return args.func(args)
 
 
