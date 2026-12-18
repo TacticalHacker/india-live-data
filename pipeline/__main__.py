@@ -1,4 +1,4 @@
-"""Command line: python -m pipeline {check,probe,find,export} ..."""
+"""Command line: python -m pipeline {check,probe,find,export,publish} ..."""
 from __future__ import annotations
 
 import argparse
@@ -14,6 +14,7 @@ from .api import DEFAULT_BASE_URL, ApiError, DataGovClient
 from .config import FEEDS_DIR, UUID_RE, Feed, load_feeds
 from .envfile import PLACEHOLDER_VALUES, load_env_file
 from .probe import DEFAULT_PAGE_SIZES, check_reachability, probe_feed, save_results
+from .publish import DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, PublishError, R2Target, publish_feed
 
 KEY_ENV = "DATAGOV_API_KEY"
 
@@ -134,6 +135,35 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_publish(args) -> int:
+    """Fetch whole feeds and write Parquet + CSV; with --upload, copy them to R2."""
+    feeds = load_feeds(Path(args.feeds_dir))
+    unknown = [n for n in args.feeds if n not in feeds]
+    if unknown:
+        sys.exit(f"Unknown feed {', '.join(unknown)}. Known: {', '.join(feeds)}")
+    target = None
+    if args.upload:
+        try:
+            target = R2Target.from_env()
+        except PublishError as e:
+            sys.exit(str(e))
+    client = _client(args, need_key=True)
+    failed = 0
+    for name in args.feeds:
+        print(f"{name}:", flush=True)
+        try:
+            result = publish_feed(client, feeds[name], Path(args.out) / name, target=target,
+                                  page_size=args.page_size, max_rows=args.max_rows,
+                                  log=lambda m: print(m, flush=True))
+        except (PublishError, ApiError) as e:
+            print(f"  FAILED: {e}")
+            failed += 1
+            continue
+        for kind, path in result.files.items():
+            print(f"  {kind}: {path}")
+    return 1 if failed else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m pipeline", description=__doc__)
     p.add_argument("--feeds-dir", default=str(FEEDS_DIR))
@@ -161,6 +191,16 @@ def main(argv: list[str] | None = None) -> int:
     e = sub.add_parser("export", help="write the newest sample of each feed as CSV for Excel")
     e.add_argument("--out", default="probe-output", help="the probe's output folder")
     e.set_defaults(func=cmd_export)
+
+    pu = sub.add_parser("publish", help="fetch whole feeds, write Parquet + CSV, optionally upload")
+    pu.add_argument("feeds", nargs="+", help="feed names from feeds/")
+    pu.add_argument("--out", default="publish-output")
+    pu.add_argument("--page-size", type=int, default=DEFAULT_PAGE_SIZE)
+    pu.add_argument("--max-rows", type=int, default=DEFAULT_MAX_ROWS,
+                    help="stop if a feed is bigger than this (default %(default)s)")
+    pu.add_argument("--upload", action="store_true",
+                    help="also upload to Cloudflare R2 (needs the R2_* variables)")
+    pu.set_defaults(func=cmd_publish)
 
     args = p.parse_args(argv)
     # A Windows console may not be able to show every character in a dataset title.

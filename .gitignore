@@ -6,3 +6,8 @@ probe-output/
 .env.*
 !.env.example
 .venv-wsl/
+
+# Output of `python -m pipeline publish` and SST
+publish-output/
+.sst/
+node_modules/

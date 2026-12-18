@@ -9,7 +9,15 @@ import yaml
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 REPO_ROOT = Path(__file__).resolve().parent.parent
-FEEDS_DIR = REPO_ROOT / "feeds"
+
+
+def _feeds_dir() -> Path:
+    """feeds/ in the repo; in Lambda, the copy packed into the wheel as pipeline/feeds."""
+    repo = REPO_ROOT / "feeds"
+    return repo if repo.is_dir() else Path(__file__).resolve().parent / "feeds"
+
+
+FEEDS_DIR = _feeds_dir()
 
 
 @dataclass
@@ -21,6 +29,8 @@ class Feed:
     schedule: str = "daily"
     stale_after: str = ""
     natural_key: list[str] = field(default_factory=list)
+    # False for feeds that can hold personal data; the daily job never publishes them.
+    public: bool = True
     path: Path | None = None
 
     @property
@@ -44,6 +54,7 @@ def load_feed(path: Path) -> Feed:
         schedule=str(raw.get("schedule", "daily")),
         stale_after=str(raw.get("stale_after", "")),
         natural_key=[str(k) for k in (raw.get("natural_key") or [])],
+        public=bool(raw.get("public", True)),
         path=path,
     )
 

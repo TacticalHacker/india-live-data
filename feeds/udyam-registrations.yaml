@@ -7,3 +7,7 @@ resource_id: 8b68ae56-84cf-4728-a0a6-1be11028dea7
 schedule: daily
 stale_after: 2d
 natural_key: []
+# Rows hold enterprise names and addresses, and a sole proprietor's business name
+# is often a person's own name. GODL also excludes personal information, so the
+# daily job never publishes this feed. See docs/design/infra.md.
+public: false
