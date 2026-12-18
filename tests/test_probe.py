@@ -152,8 +152,11 @@ def test_probe_unreachable(tmp_path):
     assert res["reachable"] is False and res["error"]["kind"] == "connect_timeout"
 
 
+UNCONFIGURED = Feed(name="no-id-yet", title="", resource_id="TODO")
+
+
 def test_probe_skips_feed_without_id(tmp_path):
-    res = probe_feed(make_client(make_api()), feed("udyam-registrations"), tmp_path,
+    res = probe_feed(make_client(make_api()), UNCONFIGURED, tmp_path,
                      log=lambda m: None)
     assert "skipped" in res and not res["reachable"]
 
@@ -177,8 +180,8 @@ def test_profile_reports_missing_key_field(tmp_path):
 def test_reports_are_written_without_the_key(tmp_path):
     api = make_api()
     client = make_client(api)
-    results = [probe_feed(client, feed(n), tmp_path / "run", log=lambda m: None)
-               for n in ("air-quality", "mandi-prices", "lgd-states")]
+    results = [probe_feed(client, f, tmp_path / "run", log=lambda m: None)
+               for f in (feed("air-quality"), feed("mandi-prices"), UNCONFIGURED)]
     md, js = save_results(tmp_path / "run", results, "run")
     text = md.read_text() + js.read_text()
     assert KEY not in text
@@ -198,8 +201,7 @@ def test_feed_configs_load():
     feeds = load_feeds(FEEDS_DIR)
     assert {"air-quality", "mandi-prices", "udyam-registrations", "lgd-states",
             "lgd-districts"} <= set(feeds)
-    assert feeds["air-quality"].configured and feeds["mandi-prices"].configured
-    assert not feeds["udyam-registrations"].configured
+    assert all(f.configured for f in feeds.values())
 
 
 def test_bad_resource_id_is_rejected(tmp_path):
