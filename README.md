@@ -15,8 +15,9 @@ Excel or a data tool, with no sign-up. Because it keeps a copy of each day, it
 also builds up a history that nobody else keeps, for questions like "how did
 onion prices move this month?" or "which city's air got worse this week?"
 
-So far it can only test whether each feed can be fetched and save samples.
-Collecting and publishing every day comes next.
+So far it can test whether each feed can be fetched and save samples, and
+publish one feed (air quality) as Parquet and CSV. The daily job that does this
+in AWS is set up but not deployed yet: see [Deploy the daily job](#deploy-the-daily-job).
 
 ## The probe
 
@@ -114,6 +115,10 @@ issue or pull request.
 - `find`: searches the data.gov.in catalogue by title words.
 - `export`: writes the newest saved sample of each feed to
   `probe-output/csv/<feed>.csv`, which Excel opens. No key or network needed.
+- `publish`: downloads whole feeds and writes `<feed>.parquet`, `<feed>.csv` and
+  `<feed>.json` (row count, column types, credit line) under `publish-output/`.
+  Add `--upload` to copy them to Cloudflare R2. This is the daily job; the
+  Lambda runs the same code. Feeds marked `public: false` (Udyam) are refused.
 
 Two feeds take about 16 requests, so a probe run takes a minute or two.
 Results go to `probe-output/<run time>/`:
@@ -138,6 +143,71 @@ further back. You can also open the resource page on data.gov.in, press the
 API button and copy the id after `/resource/` in the URL. Paste it as
 `resource_id:` in the feed's YAML file, then probe it, for example
 `run probe udyam-registrations`.
+
+## Deploy the daily job
+
+The daily job runs in AWS Lambda in Mumbai and publishes to Cloudflare R2. The
+design and the reasons are in [docs/design/infra.md](docs/design/infra.md); the
+setup is in `sst.config.ts`. Deploying is a manual step: nothing deploys on push.
+
+You need, on the machine you deploy from:
+
+- Node.js 20 or newer and pnpm (or npm)
+- [uv](https://docs.astral.sh/uv/), which SST uses to package the Python Lambda
+- An AWS profile that can deploy to ap-south-1
+- A Cloudflare account with R2 turned on
+
+1. Create a Cloudflare API token (My Profile or Manage Account > API Tokens) with
+   **Account > Workers R2 Storage > Edit**. Then, in your shell:
+
+   ```bash
+   export CLOUDFLARE_API_TOKEN=...          # never commit this
+   export CLOUDFLARE_DEFAULT_ACCOUNT_ID=... # Cloudflare dashboard, right-hand side
+   export AWS_PROFILE=...                   # your AWS profile
+   ```
+
+2. Install SST and lock the Python workspace (commit `uv.lock` and the lockfile):
+
+   ```bash
+   pnpm install
+   uv lock
+   ```
+
+3. Create an R2 API token for the job (R2 > Manage API tokens > Create, **Object
+   Read & Write**). You can limit it to the bucket after the first deploy creates it.
+   Then store the secrets in SST. They are encrypted in our AWS account and never
+   written to the repo:
+
+   ```bash
+   npx sst secret set DatagovApiKey <data.gov.in key> --stage production
+   npx sst secret set R2AccessKeyId <access key id> --stage production
+   npx sst secret set R2SecretAccessKey <secret access key> --stage production
+   ```
+
+4. Check what will be created, then deploy:
+
+   ```bash
+   pnpm run diff      # sst diff --stage production
+   pnpm run deploy    # sst deploy --stage production
+   ```
+
+   This creates the R2 bucket (public through an r2.dev address, shown as
+   `publicUrl`), the Lambda and its daily 07:30 IST schedule.
+
+5. Run it once by hand instead of waiting for 07:30. In the AWS console, open the
+   Lambda named in the `airQualityFunction` output, and test it with the event
+   `{"feed": "air-quality"}`. The log shows the rows fetched and the files
+   uploaded. If it fails with a timeout or a refused connection, data.gov.in may
+   be blocking AWS addresses (open question 1 in the design doc).
+
+To run the same job from your laptop (on an Indian network), put the R2 values in
+your environment and add `--upload`:
+
+```bash
+export R2_BUCKET=<bucket output> R2_ACCOUNT_ID=<Cloudflare account id>
+export R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=...
+python -m pipeline publish air-quality --upload
+```
 
 ## Tests
 

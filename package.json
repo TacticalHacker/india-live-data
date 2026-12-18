@@ -1,0 +1,14 @@
+{
+  "name": "india-live-data-infra",
+  "private": true,
+  "description": "SST config for the daily data.gov.in job. The pipeline itself is Python (pipeline/).",
+  "type": "module",
+  "scripts": {
+    "deploy": "sst deploy --stage production",
+    "diff": "sst diff --stage production",
+    "dev": "sst dev"
+  },
+  "devDependencies": {
+    "sst": "4.17.2"
+  }
+}

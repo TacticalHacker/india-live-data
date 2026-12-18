@@ -1,0 +1,19 @@
+# The Lambda functions SST deploys. They are thin wrappers: all the work is in
+# the `pipeline` package at the repo root, which runs the same way on a laptop.
+[project]
+name = "ild-functions"
+version = "0.1.0"
+description = "AWS Lambda handlers for india-live-data"
+# Match the Lambda runtime in sst.config.ts, so `sst dev` and `sst deploy` agree.
+requires-python = "==3.12.*"
+dependencies = ["india-live-data"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ild_functions"]
+
+[tool.uv.sources]
+india-live-data = { workspace = true }

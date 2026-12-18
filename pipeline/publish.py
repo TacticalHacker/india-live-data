@@ -1,0 +1,321 @@
+"""Fetch one feed in full and publish it as Parquet and CSV.
+
+This is the daily job. It runs the same way on a laptop and in AWS Lambda:
+
+    python -m pipeline publish air-quality            # files under publish-output/
+    python -m pipeline publish air-quality --upload   # and copy them to Cloudflare R2
+
+Steps:
+
+1. Page through the whole feed with the polite client (1 s between requests).
+2. Load the rows into DuckDB. Every column arrives as text; each one gets the
+   first type that parses all its non-empty values (the same parsers the probe
+   uses), and "NA"-style values become NULL. A ``fetched_at`` column records
+   when we pulled the data.
+3. Write ``<feed>.parquet``, ``<feed>.csv`` and ``<feed>.json`` (a manifest with
+   row count, columns and the credit line data.gov.in's licence asks for).
+4. Optionally upload them to R2 twice: a dated copy that is never overwritten,
+   and ``latest.*`` that always points at the newest pull.
+
+Feeds that can hold personal data (``public: false`` in their YAML) are refused
+here, so they never reach the public bucket.
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+import duckdb
+
+from .api import DataGovClient
+from .config import Feed
+from .probe import NULL_LIKE, TYPE_CANDIDATES, _qi, write_jsonl_gz
+
+DEFAULT_PAGE_SIZE = 1000
+# A safety stop: the biggest public feed today (mandi prices) has about 18,000 rows.
+# Udyam has 47 million and must never be pulled by the daily job.
+DEFAULT_MAX_ROWS = 200_000
+
+LICENCE = "Government Open Data License - India (GODL)"
+LICENCE_URL = "https://data.gov.in/government-open-data-license-india"
+
+# The DuckDB type for each of the probe's parsers. A column whose values all pass
+# a parser is stored with that type; anything else stays text.
+_SQL_TYPES = {
+    "BIGINT": "BIGINT",
+    "DOUBLE": "DOUBLE",
+    "DATE (YYYY-MM-DD)": "DATE",
+    "DATE (DD/MM/YYYY)": "DATE",
+    "DATE (DD-MM-YYYY)": "DATE",
+    "TIMESTAMP (DD-MM-YYYY HH:MM:SS)": "TIMESTAMP",
+    "TIMESTAMP (ISO)": "TIMESTAMP",
+}
+
+
+class PublishError(Exception):
+    """The feed can't be published (not configured, not public, too big, empty)."""
+
+
+@dataclass
+class PublishResult:
+    feed: str
+    rows: int
+    fetched_at: str
+    files: dict[str, Path]                     # "parquet" | "csv" | "manifest" -> path
+    columns: list[dict[str, str]] = field(default_factory=list)
+    requests: int = 0
+    uploaded: list[str] = field(default_factory=list)
+
+
+def credit_line(feed: Feed) -> str:
+    """The attribution GODL asks for: provider, source, licence and the data's URL."""
+    provider = feed.provider or "Government of India"
+    return (f"Source: {provider}, \"{feed.title}\", Open Government Data Platform India "
+            f"(data.gov.in), https://api.data.gov.in/resource/{feed.resource_id}. "
+            f"Licence: {LICENCE}, {LICENCE_URL}. Republished by india-live-data; "
+            f"values are as published, with types parsed.")
+
+
+# -- fetch -----------------------------------------------------------------------------
+
+def fetch_all(client: DataGovClient, feed: Feed, *, page_size: int = DEFAULT_PAGE_SIZE,
+              max_rows: int = DEFAULT_MAX_ROWS,
+              log: Callable[[str], None] = lambda _m: None
+              ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Every row of the feed, plus the response metadata (title, fields, total)."""
+    rows: list[dict[str, Any]] = []
+    meta: dict[str, Any] = {}
+    offset = 0
+    while True:
+        resp = client.resource(feed.resource_id, offset=offset, limit=page_size)
+        if not meta:
+            meta = {k: v for k, v in resp.data.items() if k != "records"}
+            total = resp.total
+            if total is not None and total > max_rows:
+                raise PublishError(f"{feed.name} has {total:,} rows, over the {max_rows:,} "
+                                   "limit for the daily job. Backfill it on a laptop instead.")
+        page = resp.records
+        rows.extend(page)
+        log(f"  {feed.name}: {len(rows):,} of {meta.get('total', '?')} rows")
+        if not page:
+            break
+        total = resp.total
+        if total is not None:
+            # The server may cap a page below page_size, so trust the total, not the
+            # page length, to know when we're done.
+            if len(rows) >= total:
+                break
+        elif len(page) < page_size:
+            break
+        if len(rows) > max_rows:
+            raise PublishError(f"{feed.name} returned more than {max_rows:,} rows")
+        offset += len(page)
+    return rows, meta
+
+
+# -- write -----------------------------------------------------------------------------
+
+def _columns(rows: list[dict[str, Any]]) -> list[str]:
+    columns: list[str] = []
+    for row in rows:
+        columns += [k for k in row if k not in columns]
+    return columns
+
+
+def _sql_str(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def write_outputs(rows: list[dict[str, Any]], feed: Feed, out_dir: Path, fetched_at: datetime,
+                  meta: dict[str, Any] | None = None) -> PublishResult:
+    """Write <feed>.parquet, <feed>.csv and <feed>.json into out_dir."""
+    if not rows:
+        raise PublishError(f"{feed.name}: the API returned no rows")
+    meta = meta or {}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    columns = _columns(rows)
+    stamp = fetched_at.astimezone(timezone.utc).replace(microsecond=0)
+    fetched_iso = stamp.isoformat().replace("+00:00", "Z")
+
+    raw = out_dir / f"{feed.name}.raw.jsonl.gz"
+    write_jsonl_gz(raw, rows)
+
+    # DuckDB keeps its temp files and extension cache under home; Lambda only lets us write /tmp.
+    con = duckdb.connect(config={"home_directory": str(out_dir)})
+    col_types = "{" + ", ".join(f"{_sql_str(c)}: 'VARCHAR'" for c in columns) + "}"
+    con.execute(f"CREATE TABLE raw AS SELECT * FROM read_json(?, format='newline_delimited', "
+                f"columns={col_types})", [str(raw)])
+
+    # Step 1: trim every value and turn "NA", "-", "" and the like into NULL.
+    nulls_sql = ", ".join(_sql_str(v) for v in NULL_LIKE)
+    cleaned = ", ".join(
+        f"CASE WHEN lower(trim({_qi(c)})) IN ({nulls_sql}) THEN NULL ELSE trim({_qi(c)}) END "
+        f"AS {_qi(c)}" for c in columns)
+    con.execute(f"CREATE TABLE clean AS SELECT {cleaned} FROM raw")
+
+    # Step 2: give each column the first type whose parser accepts every non-empty value.
+    selects, described = [], []
+    for col in columns:
+        q = _qi(col)
+        filled = con.execute(f"SELECT count({q}) FROM clean").fetchone()[0]
+        chosen = f"{q}"
+        chosen_type = "VARCHAR"
+        if filled:
+            for name, expr in TYPE_CANDIDATES:
+                parsed = expr.format(v=q)
+                ok = con.execute(f"SELECT count(*) FROM clean "
+                                 f"WHERE {q} IS NOT NULL AND ({parsed}) IS NOT NULL").fetchone()[0]
+                if ok == filled:
+                    chosen, chosen_type = parsed, _SQL_TYPES[name]
+                    break
+        selects.append(f"CAST({chosen} AS {chosen_type}) AS {q}")
+        described.append({"name": col, "type": chosen_type})
+    selects.append(f"TIMESTAMP {_sql_str(stamp.strftime('%Y-%m-%d %H:%M:%S'))} AS fetched_at")
+    described.append({"name": "fetched_at", "type": "TIMESTAMP (UTC)"})
+    con.execute(f"CREATE TABLE out AS SELECT {', '.join(selects)} FROM clean")
+    count = con.execute("SELECT count(*) FROM out").fetchone()[0]
+
+    credit = credit_line(feed)
+    parquet = out_dir / f"{feed.name}.parquet"
+    kv = "{" + ", ".join(f"{k}: {_sql_str(v)}" for k, v in {
+        "source": credit, "licence": LICENCE, "feed": feed.name,
+        "resource_id": feed.resource_id, "fetched_at": fetched_iso}.items()) + "}"
+    con.execute(f"COPY out TO {_sql_str(str(parquet))} "
+                f"(FORMAT parquet, COMPRESSION zstd, KV_METADATA {kv})")
+
+    # CSV with a UTF-8 byte order mark, so Excel shows Indian scripts correctly
+    # (the same choice as `run export`). The credit line is in the manifest, not
+    # the CSV, so the CSV stays a plain table any tool can read.
+    plain = out_dir / f"{feed.name}.nobom.csv"
+    con.execute(f"COPY out TO {_sql_str(str(plain))} (FORMAT csv, HEADER true)")
+    con.close()
+    csv_path = out_dir / f"{feed.name}.csv"
+    with open(csv_path, "wb") as dst, open(plain, "rb") as src:
+        dst.write(b"\xef\xbb\xbf")
+        while chunk := src.read(1 << 20):
+            dst.write(chunk)
+    plain.unlink()
+    raw.unlink()
+
+    manifest = {
+        "feed": feed.name,
+        "title": feed.title,
+        "provider": feed.provider,
+        "resource_id": feed.resource_id,
+        "source_url": f"https://api.data.gov.in/resource/{feed.resource_id}",
+        "source_updated": meta.get("updated_date"),
+        "fetched_at": fetched_iso,
+        "rows": count,
+        "columns": described,
+        "licence": LICENCE,
+        "licence_url": LICENCE_URL,
+        "credit": credit,
+        "files": {"parquet": parquet.name, "csv": csv_path.name},
+    }
+    manifest_path = out_dir / f"{feed.name}.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+                             encoding="utf-8")
+    return PublishResult(feed=feed.name, rows=count, fetched_at=fetched_iso,
+                         files={"parquet": parquet, "csv": csv_path, "manifest": manifest_path},
+                         columns=described)
+
+
+# -- upload ----------------------------------------------------------------------------
+
+@dataclass
+class R2Target:
+    """Where to upload. R2 speaks the S3 API, so boto3 works with its endpoint."""
+    bucket: str
+    account_id: str
+    access_key_id: str
+    secret_access_key: str
+    prefix: str = ""
+
+    @property
+    def endpoint(self) -> str:
+        return f"https://{self.account_id}.r2.cloudflarestorage.com"
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> "R2Target":
+        env = dict(os.environ if env is None else env)
+        names = ("R2_BUCKET", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
+        missing = [n for n in names if not env.get(n)]
+        if missing:
+            raise PublishError("Can't upload: set " + ", ".join(missing) +
+                               " (see README.md, 'Deploy the daily job').")
+        return cls(bucket=env["R2_BUCKET"], account_id=env["R2_ACCOUNT_ID"],
+                   access_key_id=env["R2_ACCESS_KEY_ID"],
+                   secret_access_key=env["R2_SECRET_ACCESS_KEY"],
+                   prefix=env.get("R2_PREFIX", "").strip("/"))
+
+
+CONTENT_TYPES = {
+    "parquet": "application/vnd.apache.parquet",
+    "csv": "text/csv; charset=utf-8",
+    "manifest": "application/json; charset=utf-8",
+}
+SUFFIXES = {"parquet": ".parquet", "csv": ".csv", "manifest": ".json"}
+
+
+def object_keys(result: PublishResult, prefix: str = "") -> dict[str, list[str]]:
+    """Bucket keys per file: a dated copy kept for good, and latest.* overwritten each run.
+
+    air-quality/2026/12/18/air-quality-20261218T013000Z.parquet
+    air-quality/latest.parquet
+    """
+    stamp = datetime.fromisoformat(result.fetched_at.replace("Z", "+00:00"))
+    day = stamp.strftime("%Y/%m/%d")
+    name = f"{result.feed}-{stamp.strftime('%Y%m%dT%H%M%SZ')}"
+    base = f"{prefix}/{result.feed}" if prefix else result.feed
+    return {kind: [f"{base}/{day}/{name}{SUFFIXES[kind]}", f"{base}/latest{SUFFIXES[kind]}"]
+            for kind in result.files}
+
+
+def upload(result: PublishResult, target: R2Target, s3_client: Any = None) -> list[str]:
+    """Upload the files. Dated copies go first, latest.* last, so latest never points at
+    a run that only half uploaded."""
+    if s3_client is None:
+        import boto3  # only needed when uploading
+        s3_client = boto3.client("s3", endpoint_url=target.endpoint, region_name="auto",
+                                 aws_access_key_id=target.access_key_id,
+                                 aws_secret_access_key=target.secret_access_key)
+    keys = object_keys(result, target.prefix)
+    done: list[str] = []
+    for position in (0, 1):
+        for kind, path in result.files.items():
+            key = keys[kind][position]
+            extra = {"ContentType": CONTENT_TYPES[kind]}
+            if position == 1:
+                # latest.* changes every run; tell caches not to hold it for long.
+                extra["CacheControl"] = "public, max-age=300"
+            s3_client.upload_file(str(path), target.bucket, key, ExtraArgs=extra)
+            done.append(key)
+    result.uploaded = done
+    return done
+
+
+# -- the whole job ---------------------------------------------------------------------
+
+def publish_feed(client: DataGovClient, feed: Feed, out_dir: Path, *,
+                 target: R2Target | None = None, page_size: int = DEFAULT_PAGE_SIZE,
+                 max_rows: int = DEFAULT_MAX_ROWS, s3_client: Any = None,
+                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                 log: Callable[[str], None] = lambda _m: None) -> PublishResult:
+    if not feed.configured:
+        raise PublishError(f"{feed.name} has no resource id")
+    if not feed.public:
+        raise PublishError(f"{feed.name} is marked public: false (it can hold personal data), "
+                           "so it is never published")
+    fetched_at = now()
+    rows, meta = fetch_all(client, feed, page_size=page_size, max_rows=max_rows, log=log)
+    result = write_outputs(rows, feed, out_dir, fetched_at, meta)
+    result.requests = client.requests_made
+    log(f"  wrote {result.rows:,} rows to {out_dir}")
+    if target is not None:
+        keys = upload(result, target, s3_client=s3_client)
+        log(f"  uploaded {len(keys)} files to r2://{target.bucket}")
+    return result
