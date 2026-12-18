@@ -115,7 +115,12 @@ class DataGovClient:
         self.max_retries = max_retries
         self.timeout = timeout
         self.session = session or requests.Session()
-        self.session.headers.setdefault("User-Agent", USER_AGENT)
+        # A new requests.Session already sends "python-requests/x.y", so setdefault would
+        # never apply. data.gov.in stalls that agent for about a minute and then answers
+        # 502, so replace it; a caller's own User-Agent is kept.
+        agent = self.session.headers.get("User-Agent", "")
+        if not agent or agent.startswith("python-requests"):
+            self.session.headers["User-Agent"] = USER_AGENT
         self._sleep = sleep
         self._clock = clock
         self._log = log or (lambda _msg: None)

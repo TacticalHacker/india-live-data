@@ -2,11 +2,8 @@
 name: udyam-registrations
 title: List of MSME Registered Units under UDYAM
 provider: Ministry of Micro, Small and Medium Enterprises
-# TODO: resource id not confirmed yet. Find it with:
-#   python -m pipeline find udyam msme registered units
-# or open https://data.gov.in/resource/list-msme-registered-units-under-udyam ,
-# press the API button, and copy the id from the URL after /resource/.
-resource_id: TODO
+# Resource id found with `find` on 2026-12-18; the title matches.
+resource_id: 8b68ae56-84cf-4728-a0a6-1be11028dea7
 schedule: daily
 stale_after: 2d
 natural_key: []

@@ -2,11 +2,8 @@
 name: lgd-districts
 title: Local Government Directory (LGD) - Districts
 provider: Ministry of Panchayati Raj (LGD)
-# TODO: resource id not confirmed yet. Find it with:
-#   python -m pipeline find local government directory
-# or open https://www.data.gov.in/resource/local-government-directory-lgd-districts ,
-# press the API button, and copy the id from the URL after /resource/.
-resource_id: TODO
+# Resource id found with `find` on 2026-12-18; the title matches.
+resource_id: 37231365-78ba-44d5-ac22-3deec40b9197
 schedule: daily
 stale_after: 7d
 natural_key: []
