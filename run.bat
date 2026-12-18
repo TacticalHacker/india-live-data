@@ -5,6 +5,7 @@ rem   run probe
 rem   run probe air-quality
 rem   run find udyam
 setlocal
+if "%~1"=="" goto usage
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
   echo No .venv in this folder yet. See README.md, "Setup on Windows".
@@ -13,3 +14,15 @@ if not exist ".venv\Scripts\python.exe" (
 set PYTHONUTF8=1
 ".venv\Scripts\python.exe" -m pipeline %*
 exit /b %ERRORLEVEL%
+
+:usage
+echo Usage: run ^<command^> [options]
+echo.
+echo Commands:
+echo   check              see whether api.data.gov.in answers (no key needed)
+echo   probe [feed]       measure every feed, or one: run probe air-quality
+echo   find ^<words^>       search the data.gov.in catalogue: run find udyam
+echo.
+echo Add -h after a command for its options, for example: run probe -h
+echo Reports go to probe-output\^<run time^>\report.md
+exit /b 0
