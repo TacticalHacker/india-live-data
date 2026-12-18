@@ -325,3 +325,15 @@ def test_cli_rejects_placeholder_key(local_server, tmp_path):
     env_file.write_text("DATAGOV_API_KEY=your-key-here\n")
     p = _run(["probe"], local_server, tmp_path, key=None, env_file=env_file)
     assert p.returncode != 0 and "Copy .env.example to .env" in p.stderr
+
+
+def test_client_replaces_the_default_requests_user_agent():
+    # data.gov.in stalls "python-requests/..." for about a minute, then answers 502.
+    client = DataGovClient("k")
+    assert client.session.headers["User-Agent"].startswith("india-live-data-probe/")
+
+
+def test_client_keeps_a_callers_own_user_agent():
+    session = requests.Session()
+    session.headers["User-Agent"] = "my-agent/1.0"
+    assert DataGovClient("k", session=session).session.headers["User-Agent"] == "my-agent/1.0"
