@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -151,6 +152,47 @@ def test_html_escapes_names(tmp_path):
                                for p, v in [("PM2.5", "499"), ("PM10", "100"), ("NO2", "5")]]
     page = render_html(story_from(tmp_path, rows), "credit")
     assert "<b>Odd</b>" not in page and "&lt;b&gt;Odd&lt;/b&gt;" in page
+
+
+def page_data(page: str) -> dict:
+    """The JSON that page.js reads."""
+    return json.loads(re.search(r"<script type='application/json' id='data'>(.*?)</script>",
+                                page, re.S).group(1))
+
+
+def test_every_station_carries_its_own_readings_highest_first(tmp_path):
+    story = story_from(tmp_path)
+    assert len(story.all_stations) == story.stations == 6
+    assert story.all_stations[0]["station"] == "Testpur Station 1"
+    assert story.all_stations[0]["readings"][0] == {"pollutant": "PM10", "value": 450.0}
+    assert [s["aqi"] for s in story.all_stations[-2:]] == [None, None]  # no AQI: listed last
+    samplegarh = next(s for s in story.all_stations if s["station"] == "Samplegarh Station")
+    assert "SO2" not in {r["pollutant"] for r in samplegarh["readings"]}  # its value was NA
+
+
+def test_page_lists_every_station_and_loads_nothing_from_elsewhere(tmp_path):
+    page = render_html(story_from(tmp_path), "credit")
+    data = page_data(page)
+    assert [s["name"] for s in data["stations"]][0] == "Testpur Station 1"
+    assert page.count("class='pick'") == len(data["stations"]) == 6
+    assert not re.search(r"""(src|href)\s*=|@import|url\(""", page)
+
+
+def test_a_name_cannot_close_the_data_script(tmp_path):
+    name = "</script><script>alert(1)</script>"
+    rows = synthetic_rows() + [row(name, "Odd", "State E", p, v)
+                               for p, v in [("PM2.5", "499"), ("PM10", "100"), ("NO2", "5")]]
+    page = render_html(story_from(tmp_path, rows), "credit")
+    assert name not in page
+    assert page_data(page)["stations"][0]["name"] == name
+
+
+def test_a_one_state_snapshot_names_the_state_and_skips_the_states_table(tmp_path):
+    rows = [r for r in synthetic_rows() if r["state"] == "State A"]
+    story = story_from(tmp_path, rows)
+    assert "in 1 city across 1 state (State A) sent" in headline(story)[0]
+    assert "<h2>States</h2>" not in render_html(story, "credit")
+    assert "<h2>States</h2>" in render_html(story_from(tmp_path), "credit")
 
 
 def test_a_snapshot_with_no_aqi_still_builds_a_page(tmp_path):

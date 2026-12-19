@@ -102,7 +102,9 @@ line from `pipeline.publish.credit_line`.
 ## Code
 
 - `analysis.py`: the DuckDB queries (load, clean, station AQI, rankings, checks)
-- `page.py`: the plain-language sentences, the HTML page (inline SVG charts, light
-  and dark) and the Markdown
+- `page.py`: the plain-language sentences, the HTML page and the Markdown
+- `page.css`, `page.js`: the page's look (light and dark) and its interaction: picking a
+  station, searching, sorting and filtering. `page.py` puts both inside `index.html`, so
+  the page stays one file that loads nothing else, and it still reads without JavaScript
 - `__main__.py`: the command line
 - Tests: `tests/test_story_air_quality.py`, with made-up towns and values only

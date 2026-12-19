@@ -6,17 +6,31 @@ hand ahead of the data, so the page always says what that day's file says.
 from __future__ import annotations
 
 import html
+import json
+import math
+from pathlib import Path
 from typing import Any
 
-from .analysis import BANDS, POOR_OR_WORSE, Story
+from .analysis import BANDS, Story, band
 
 TITLE = "Air quality today: who is breathing the worst air?"
+HERE = Path(__file__).resolve().parent
+_POLLUTANTS = {"OZONE": "Ozone", "NO2": "NO\u2082", "SO2": "SO\u2082", "NH3": "NH\u2083"}
 
 
 def _n(value: float | int | None) -> str:
     if value is None:
         return "n/a"
     return f"{value:,.0f}"
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n:,} {one if n == 1 else many}"
+
+
+def _pollutant(code: str | None) -> str:
+    """The feed's pollutant code as people write it: OZONE -> Ozone, NO2 -> NO\u2082."""
+    return _POLLUTANTS.get(code or "", code or "")
 
 
 def _city(rec: dict[str, Any]) -> str:
@@ -38,13 +52,17 @@ def headline(story: Story) -> list[str]:
                 "from this snapshot."]
     points = []
     pct = round(100 * story.poor_or_worse / story.stations_with_aqi)
+    states = _count(story.states, "state", "states")
+    if story.states == 1 and story.states_table:
+        states += f" ({story.states_table[0]['state']})"
     points.append(
-        f"{story.stations_with_aqi:,} monitoring stations in {story.cities:,} cities across "
-        f"{story.states:,} states sent enough readings for an air quality index (AQI). "
+        f"{_count(story.stations_with_aqi, 'monitoring station', 'monitoring stations')} in "
+        f"{_count(story.cities, 'city', 'cities')} across {states} "
+        f"sent enough readings for an air quality index (AQI). "
         f"{story.poor_or_worse:,} of them ({pct}%) were in CPCB's Poor band or worse.")
     w = story.worst_stations[0]
     points.append(f"The worst station was {w['station']} in {_place(w)}, at an AQI of "
-                  f"{_n(w['aqi'])} ({w['band']}), driven mostly by {w['prominent']}.")
+                  f"{_n(w['aqi'])} ({w['band']}), driven mostly by {_pollutant(w['prominent'])}.")
     if story.worst_cities:
         c = story.worst_cities[0]
         many = f"the middle of its {c['stations']} stations" if c["stations"] > 1 else "its one station"
@@ -56,7 +74,8 @@ def headline(story: Story) -> list[str]:
                       f"({c['band']}).")
     if story.prominent:
         p = story.prominent[0]
-        points.append(f"{p['pollutant']} was the main pollutant at {p['stations']:,} stations "
+        points.append(f"{_pollutant(p['pollutant'])} was the main pollutant at "
+                      f"{_count(p['stations'], 'station', 'stations')} "
                       f"({_n(p['share'])}%), more than any other.")
     if story.states_table and len(story.states_table) > 1:
         s = story.states_table[0]
@@ -91,8 +110,8 @@ def render_markdown(story: Story, credit: str) -> str:
                        for i, b in enumerate(story.bands)])]
     out += ["", "## Worst stations", "",
             _md_table(["Station", "Place", "AQI", "Band", "Main pollutant"],
-                      [[r["station"], _place(r), _n(r["aqi"]), r["band"], r["prominent"]]
-                       for r in story.worst_stations])]
+                      [[r["station"], _place(r), _n(r["aqi"]), r["band"],
+                        _pollutant(r["prominent"])] for r in story.worst_stations])]
     out += ["", "## Worst cities (middle station's AQI)", "",
             _md_table(["City", "State", "AQI", "Band", "Stations", "Worst station"],
                       [[r["city"], r["state"], _n(r["aqi"]), r["band"], r["stations"],
@@ -107,7 +126,8 @@ def render_markdown(story: Story, credit: str) -> str:
                        for r in story.states_table])]
     out += ["", "## What is driving it", "",
             _md_table(["Main pollutant", "Stations", "Share"],
-                      [[r["pollutant"], r["stations"], f"{_n(r['share'])}%"] for r in story.prominent])]
+                      [[_pollutant(r["pollutant"]), r["stations"], f"{_n(r['share'])}%"]
+                       for r in story.prominent])]
     out += ["", "## Checks on this snapshot", ""]
     out += [f"- {c}" for c in story.checks] or ["- Nothing unusual found."]
     out += ["", "## How these numbers are made", "", METHOD, "", "## Source", "", credit, "",
@@ -132,143 +152,240 @@ METHOD = (
 
 
 # -- HTML ------------------------------------------------------------------------------
+#
+# The page is one file with nothing to download: page.css and page.js are put inside it.
+# Everything readable (sentences, tables, the scale) is written here, so the page works
+# without JavaScript. page.js adds the window of air, picking, sorting and filtering.
 
-def _bars(rows: list[dict[str, Any]], label_key: str, value_key: str, *, max_value: float = 500,
-          sub_key: str | None = None, unit: str = "") -> str:
-    """A horizontal bar chart as inline SVG: one series, value at each bar's end."""
-    if not rows:
-        return "<p class='muted'>No data.</p>"
-    bar_h, gap, label_w, width = 22, 8, 230, 720
-    plot_w = width - label_w - 95  # room for the value after the longest bar
-    height = len(rows) * (bar_h + gap) + gap
-    top = max(max_value, max(float(r[value_key] or 0) for r in rows))
-    parts = [f"<svg class='chart' viewBox='0 0 {width} {height}' role='img' "
-             f"aria-label='Bar chart'>"]
-    for i, r in enumerate(rows):
-        y = gap + i * (bar_h + gap)
-        value = float(r[value_key] or 0)
-        w = max(2.0, plot_w * value / top)
-        label = str(r[label_key])
-        if sub_key and r.get(sub_key):
-            label = f"{label} · {r[sub_key]}"
-        if len(label) > 34:
-            label = label[:33] + "…"
-        tip = html.escape(f"{r[label_key]}: {value:,.0f}{unit}"
-                          + (f" ({r['band']})" if r.get("band") else ""))
-        parts.append(
-            f"<g><title>{tip}</title>"
-            f"<text class='lbl' x='{label_w - 8}' y='{y + bar_h * 0.7:.1f}' text-anchor='end'>"
-            f"{html.escape(label)}</text>"
-            f"<rect class='bar' x='{label_w}' y='{y}' width='{w:.1f}' height='{bar_h}' rx='4'/>"
-            f"<text class='val' x='{label_w + w + 6:.1f}' y='{y + bar_h * 0.7:.1f}'>"
-            f"{value:,.0f}{html.escape(unit)}</text></g>")
-    parts.append("</svg>")
-    return "".join(parts)
+SCALE_MAX = 500  # the top of CPCB's index
+_ARROW = ("<svg viewBox='0 0 10 10' aria-hidden='true'><path d='M1.5 3l3.5 4 3.5-4' fill='none' "
+          "stroke='currentColor' stroke-width='1.8' stroke-linecap='round' "
+          "stroke-linejoin='round'/></svg>")
+
+
+def _e(value: Any) -> str:
+    return html.escape(str(value if value is not None else ""))
+
+
+def _bar_top(story: Story) -> int:
+    """Where every bar on the page ends: the next full 100 above the highest reading."""
+    highest = max((r["value"] for s in story.all_stations for r in s["readings"]), default=0)
+    return min(SCALE_MAX, max(200, math.ceil(highest / 100) * 100))
+
+
+def _bar(value: float | None, top: float, band_name: str | None = None) -> str:
+    """One bar, coloured by its CPCB band when it has one."""
+    width = min(100.0, 100 * (value or 0) / top) if top else 0
+    colour = f" data-band='{_e(band_name)}'" if band_name else ""
+    return f"<span class='bar'{colour} style='width:{width:.1f}%'></span>"
+
+
+def _band_cell(name: str | None) -> str:
+    return (f"<td class='band-cell' data-band='{_e(name)}'><span class='dot'></span>"
+            f"{_e(name or 'No AQI')}</td>")
+
+
+def _where(rec: dict[str, Any], story: Story) -> str:
+    """The place under a name; the state is left out when the whole page is one state."""
+    return rec.get("city") or "" if story.states == 1 else _place(rec)
+
+
+def _air_window(rec: dict[str, Any], story: Story, top: int) -> str:
+    """The panel for one station. page.js refills the same elements when another is picked."""
+    meaning = {b["band"]: b["meaning"] for b in story.bands}
+    rows = "".join(
+        f"<tr{' class=main' if i == 0 else ''}><th scope='row'>{_e(_pollutant(r['pollutant']))}</th>"
+        f"<td class='num'>{_n(r['value'])}</td>"
+        f"<td class='bar-cell'>{_bar(r['value'], top, band(r['value']))}</td></tr>"
+        for i, r in enumerate(rec["readings"]))
+    return f"""<aside class="window" id="window" data-band="{_e(rec['band'])}" aria-label="Chosen station">
+<header><h2 id="w-name">{_e(rec['station'])}</h2>
+<p id="w-place">{_e(_place(rec))}</p></header>
+<div class="air"><canvas id="w-air" aria-hidden="true"></canvas>
+<div class="aqi" id="w-aqi">{_n(rec['aqi'])}</div></div>
+<div class="verdict"><div class="aqi-band" id="w-band">{_e(rec['band'])}</div>
+<p class="meaning" id="w-meaning">{_e(meaning.get(rec['band']))}</p></div>
+<div class="mix"><h3>Index by pollutant</h3><table><tbody id="w-mix">{rows}</tbody></table>
+<p class="mix-note" id="w-note">The highest one sets the AQI. Bars run from 0 to {top}.
+<span class="js-only">Each speck above is one AQI point.</span></p></div>
+<button type="button" class="plain back" id="w-back">Back to the list</button>
+</aside>"""
+
+
+def _key(story: Story) -> str:
+    """The band colours with their counts. With JavaScript each one filters the stations."""
+    chips = [(b["band"], b["band"], b["stations"]) for b in story.bands]
+    without = story.stations - story.stations_with_aqi
+    if without:
+        chips.append(("", "No AQI", without))
+    return "<div class='key' role='group' aria-label='Show only one band'>" + "".join(
+        f"<button type='button' class='chip' data-band='{_e(code)}' aria-pressed='false'"
+        f"{'' if n else ' disabled'}><span class='dot'></span>{_e(label)} <b>{n:,}</b></button>"
+        for code, label, n in chips) + "</div>"
+
+
+def _scale(story: Story) -> str:
+    """Every station as a dot on CPCB's 0-500 scale. page.js stacks dots that overlap."""
+    pos = lambda v: f"{100 * min(v, SCALE_MAX) / SCALE_MAX:g}%"  # noqa: E731
+    edges = [0.0] + [min(b[0], SCALE_MAX) for b in BANDS]
+    zones = "".join(f"<rect class='zone' data-band='{_e(name)}' x='{pos(lo)}' y='0' "
+                    f"width='{pos(hi - lo)}' height='8'/>"
+                    for lo, hi, (_, name, _m) in zip(edges, edges[1:], BANDS))
+    gaps = "".join(f"<line x1='{pos(v)}' x2='{pos(v)}' y1='0' y2='8' stroke='var(--page)' "
+                   "stroke-width='2'/>" for v in edges[1:-1])
+    ticks = "".join(
+        f"<text class='tick' x='{pos(v)}' y='26' text-anchor="
+        f"'{'start' if v == 0 else 'end' if v == SCALE_MAX else 'middle'}'>{v:g}</text>"
+        for v in edges)
+    dots = "".join(f"<circle data-i='{i}' data-band='{_e(s['band'])}' cx='{pos(s['aqi'])}' "
+                   f"cy='100' r='6'/>" for i, s in enumerate(story.all_stations)
+                   if s["aqi"] is not None)
+    return (f"<div class='scale' id='scale'><svg role='img' aria-label='{story.stations_with_aqi:,} "
+            f"stations on a scale from 0 to {SCALE_MAX}. The table below lists them.'>"
+            f"<g class='axis' transform='translate(0 112)'>{zones}{gaps}{ticks}</g>"
+            f"<g class='dots'>{dots}</g></svg></div>")
+
+
+def _station_table(story: Story, top: int) -> str:
+    times = len({s["updated"] for s in story.all_stations}) > 1  # one shared time says nothing
+    today = (story.newest_update or "")[:10]
+
+    def clock(updated: str | None) -> str:  # just the time, unless it is from another day
+        return (updated or "")[:16].removeprefix(today).strip()
+
+    def head(key: str, label: str, extra: str = "") -> str:
+        return (f"<th scope='col'{extra}><button type='button' class='sort' data-key='{key}'>"
+                f"{label}{_ARROW}</button></th>")
+    rows = "".join(
+        f"<tr data-i='{i}'><th scope='row'><button type='button' class='pick'>{_e(s['station'])}"
+        f"</button><span class='where'>{_e(_where(s, story))}</span></th>"
+        f"<td class='num'>{_n(s['aqi']) if s['aqi'] is not None else '–'}</td>"
+        f"<td class='bar-cell wide'>{_bar(s['aqi'], top, s['band']) if s['aqi'] is not None else ''}</td>"
+        f"{_band_cell(s['band'])}<td class='wide'>{_e(_pollutant(s['prominent']))}</td>"
+        + (f"<td class='wide num'>{_e(clock(s['updated']))}</td>" if times else "") + "</tr>"
+        for i, s in enumerate(story.all_stations))
+    return (f"<div class='scroll'><table id='stations'><thead><tr>{head('name', 'Station')}"
+            + head("aqi", "AQI", " aria-sort='descending'") + "<td class='wide'></td>"
+            "<th scope='col'>Band</th>"
+            "<th scope='col' class='wide'>Main pollutant</th>"
+            + ("<th scope='col' class='wide num'>Updated</th>" if times else "")
+            + f"</tr></thead><tbody>{rows}</tbody></table></div>")
+
+
+def _explorer(story: Story, top: int) -> str:
+    states = sorted({s["state"] for s in story.all_stations if s["state"]})
+    picker = ("<select id='f-state' aria-label='State'><option value=''>All states</option>"
+              + "".join(f"<option>{_e(s)}</option>" for s in states) + "</select>"
+              if len(states) > 1 else "")
+    return f"""<h2>Every station, from 0 to 500</h2>
+<p class="lede">CPCB sorts AQI into six bands, from Good (0-50) to Severe (401-500).
+<span class="js-only">Pick a dot or a name to see that station's air.</span></p>
+{_key(story)}{_scale(story)}
+<div class="find js-only"><input type="search" id="f-text" placeholder="Find a station or city"
+aria-label="Find a station or city" autocomplete="off">{picker}</div>
+<p class="count js-only" id="count" role="status"></p>
+{_station_table(story, top)}
+<div class="empty" id="empty" hidden><p>No station matches.</p>
+<button type="button" class="plain" id="clear">Clear the filters</button></div>
+<button type="button" class="plain js-only" id="more" hidden></button>
+{_details("What the six bands mean", _table(["Band", "AQI", "Stations", "Share", "What CPCB says it means"],
+          [[b["band"], _band_range(i), b["stations"], f"{_n(b['share'])}%", b["meaning"]]
+           for i, b in enumerate(story.bands)]))}"""
+
+
+def _ranking(title: str, lede: str, first: str, rows: list[dict[str, Any]], name_key: str,
+             top: int, more: list[tuple[str, str]], story: Story) -> str:
+    """Cities or states as a table whose AQI column is also a bar chart."""
+    body = "".join(
+        f"<tr><th scope='row'>{_e(r[name_key])}"
+        + (f"<span class='where'>{_e(r['state'])}</span>"
+           if name_key == "city" and story.states > 1 and r["state"] != r["city"] else "")
+        + f"</th><td class='num'>{_n(r['aqi'])}</td>"
+        f"<td class='bar-cell'>{_bar(r['aqi'], top, r['band'])}</td>{_band_cell(r['band'])}"
+        + "".join(f"<td class='num wide'>{_n(r[k])}</td>" for _, k in more) + "</tr>"
+        for r in rows)
+    heads = "".join(f"<th scope='col' class='num wide'>{_e(label)}</th>" for label, _ in more)
+    return (f"<h2>{_e(title)}</h2><p class='lede'>{_e(lede)}</p><div class='scroll'><table class='rank'><thead>"
+            f"<tr><th scope='col'>{_e(first)}</th><th scope='col' colspan='2'>AQI</th>"
+            f"<th scope='col'>Band</th>{heads}</tr></thead><tbody>{body}</tbody></table></div>")
+
+
+def _drivers(story: Story) -> str:
+    body = "".join(
+        f"<tr><th scope='row'>{_e(_pollutant(r['pollutant']))}</th>"
+        f"<td class='num'>{r['stations']:,}</td>"
+        f"<td class='bar-cell'>{_bar(r['stations'], story.stations_with_aqi)}</td>"
+        f"<td class='num'>{_n(r['share'])}%</td></tr>" for r in story.prominent)
+    return ("<h2>What is driving it</h2><p class='lede'>The pollutant with the highest index at "
+            "each station.</p><div class='scroll'><table><thead><tr><th scope='col'>Main pollutant"
+            "</th><th scope='col' colspan='2'>Stations</th><th scope='col' class='num'>Share</th>"
+            f"</tr></thead><tbody>{body}</tbody></table></div>")
 
 
 def _table(headers: list[str], rows: list[list[Any]]) -> str:
-    head = "".join(f"<th>{html.escape(h)}</th>" for h in headers)
-    body = "".join("<tr>" + "".join(f"<td>{html.escape(str(v if v is not None else ''))}</td>"
-                                    for v in row) + "</tr>" for row in rows)
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+    head = "".join(f"<th scope='col'>{_e(h)}</th>" for h in headers)
+    body = "".join("<tr>" + "".join(f"<td>{_e(v)}</td>" for v in row) + "</tr>" for row in rows)
+    return f"<div class='scroll'><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>"
 
 
 def _details(summary: str, table: str) -> str:
-    return f"<details><summary>{html.escape(summary)}</summary>{table}</details>"
+    return f"<details><summary>{_e(summary)}</summary>{table}</details>"
 
 
-CSS = """
-:root{--surface:#ffffff;--page:#f9f9f9;--ink:#191919;--ink2:#666666;--bar:#257de0;--line:#e5e5e5}
-@media (prefers-color-scheme: dark){:root{--surface:#191919;--page:#0b0b0b;--ink:#efefef;
---ink2:#9c9c9c;--bar:#338ced;--line:#333333}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,
-"Segoe UI",Roboto,sans-serif}
-main{max-width:800px;margin:0 auto;padding:32px 20px 64px}
-h1{font-size:1.9rem;line-height:1.2;margin:0 0 8px}
-h2{font-size:1.2rem;margin:40px 0 8px}
-.muted,.lede{color:var(--ink2)}
-.points{padding-left:20px}.points li{margin:6px 0}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;
-margin:12px 0}
-.stats{display:flex;flex-wrap:wrap;gap:12px;margin:20px 0}
-.stat{flex:1 1 150px;background:var(--surface);border:1px solid var(--line);border-radius:10px;
-padding:12px 14px}.stat b{display:block;font-size:1.6rem}.stat span{color:var(--ink2);font-size:.9rem}
-svg.chart{width:100%;height:auto;display:block}
-.bar{fill:var(--bar)}.lbl{fill:var(--ink);font-size:13px}.val{fill:var(--ink2);font-size:12px}
-table{border-collapse:collapse;width:100%;font-size:.92rem;margin-top:8px}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
-th{color:var(--ink2);font-weight:600}
-details{margin-top:8px}summary{cursor:pointer;color:var(--ink2)}
-footer{margin-top:48px;font-size:.88rem;color:var(--ink2)}
-"""
+def _page_data(story: Story, top: int) -> str:
+    """What page.js needs, as JSON that is safe inside a <script> element."""
+    data = {
+        "top": top,
+        "edges": [min(b[0], SCALE_MAX) for b in BANDS],
+        "meaning": {b["band"]: b["meaning"] for b in story.bands},
+        "stations": [{"name": s["station"], "place": _place(s), "state": s["state"] or "",
+                      "aqi": s["aqi"], "band": s["band"] or "",
+                      "mix": [[_pollutant(r["pollutant"]), r["value"], band(r["value"])]
+                              for r in s["readings"]]} for s in story.all_stations],
+    }
+    text = json.dumps(data, separators=(",", ":"))
+    return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
 def render_html(story: Story, credit: str) -> str:
-    e = html.escape
-    pct = (round(100 * story.poor_or_worse / story.stations_with_aqi)
-           if story.stations_with_aqi else 0)
-    stats = "".join(f"<div class='stat'><b>{e(v)}</b><span>{e(k)}</span></div>" for k, v in [
-        ("stations with an AQI", f"{story.stations_with_aqi:,}"),
-        ("cities", f"{story.cities:,}"),
-        ("Poor or worse", f"{pct}%"),
-        ("worst station AQI", _n(story.worst_stations[0]["aqi"]) if story.worst_stations else "n/a"),
-    ])
-    band_rows = [{"band": b["band"], "stations": b["stations"]} for b in story.bands]
-    sections = [
-        ("How many stations are in each band",
-         "CPCB sorts AQI into six bands, from Good (0-50) to Severe (401-500).",
-         _bars(band_rows, "band", "stations",
-               max_value=max([b["stations"] for b in story.bands] + [1])),
-         _table(["Band", "AQI", "Stations", "Share", "What CPCB says it means"],
-                [[b["band"], _band_range(i), b["stations"], f"{_n(b['share'])}%", b["meaning"]]
-                 for i, b in enumerate(story.bands)])),
-        ("Worst stations", "The ten single stations with the highest AQI right now.",
-         _bars(story.worst_stations, "station", "aqi"),
-         _table(["Station", "Place", "AQI", "Band", "Main pollutant", "Updated"],
-                [[r["station"], _place(r), _n(r["aqi"]), r["band"], r["prominent"],
-                  (r["updated"] or "")[:16]] for r in story.worst_stations])),
-        ("Worst cities", "Each city's number is its middle station, so one busy junction "
-         "doesn't speak for the whole city.",
-         _bars(story.worst_cities, "city", "aqi", sub_key="state"),
-         _table(["City", "State", "AQI", "Band", "Stations", "Worst station"],
-                [[r["city"], r["state"], _n(r["aqi"]), r["band"], r["stations"],
-                  _n(r["worst_station_aqi"])] for r in story.worst_cities])),
-        ("Cleanest cities", "The cities whose middle station had the lowest AQI.",
-         _bars(story.cleanest_cities, "city", "aqi", sub_key="state"),
-         _table(["City", "State", "AQI", "Band", "Stations"],
-                [[r["city"], r["state"], _n(r["aqi"]), r["band"], r["stations"]]
-                 for r in story.cleanest_cities])),
-        ("States", "Every state with at least one station that has an AQI, worst first.",
-         _bars(story.states_table, "state", "aqi"),
-         _table(["State", "AQI (middle station)", "Band", "Stations", "Poor or worse"],
-                [[r["state"], _n(r["aqi"]), r["band"], r["stations"], r["poor_or_worse"]]
-                 for r in story.states_table])),
-        ("What is driving it", "The pollutant with the highest sub-index at each station.",
-         _bars(story.prominent, "pollutant", "stations",
-               max_value=max([p["stations"] for p in story.prominent] + [1]), unit=" stations"),
-         _table(["Main pollutant", "Stations", "Share"],
-                [[r["pollutant"], r["stations"], f"{_n(r['share'])}%"] for r in story.prominent])),
-    ]
-    body = []
-    for title, lede, chart, table in sections:
-        body.append(f"<h2>{e(title)}</h2><p class='lede'>{e(lede)}</p>"
-                    f"<div class='card'>{chart}{_details('Show the numbers', table)}</div>")
-    checks = "".join(f"<li>{e(c)}</li>" for c in story.checks) or "<li>Nothing unusual found.</li>"
-    points = "".join(f"<li>{e(p)}</li>" for p in headline(story))
+    points = "".join(f"<li>{_e(p)}</li>" for p in headline(story))
+    intro = (f"<div class='intro'><h1>{_e(TITLE)}</h1><p class='muted'>A snapshot of CPCB's "
+             f"real-time air quality feed. Newest reading: {_e(_when(story))}.</p>"
+             f"<ul class='points'>{points}</ul></div>")
+    content, script = intro, ""
+    if story.stations_with_aqi:
+        top = _bar_top(story)
+        counts = [("Stations", "stations"), ("Worst station", "worst_station_aqi")]
+        parts = [
+            _explorer(story, top),
+            _ranking("Worst cities", "Each city's number is its middle station, so one busy "
+                     "junction doesn't speak for the whole city.", "City", story.worst_cities,
+                     "city", top, counts, story),
+            _ranking("Cleanest cities", "The cities whose middle station had the lowest AQI.",
+                     "City", story.cleanest_cities, "city", top, counts, story),
+        ]
+        if len(story.states_table) > 1:
+            parts.append(_ranking(
+                "States", "Every state with at least one station that has an AQI, worst first. "
+                "Each number is the state's middle station.", "State", story.states_table, "state",
+                top, [("Stations", "stations"), ("Poor or worse", "poor_or_worse")], story))
+        parts.append(_drivers(story))
+        content = (f"<div class='layout'>{intro}{_air_window(story.all_stations[0], story, top)}"
+                   f"<div class='rest'>{''.join(parts)}</div></div>")
+        script = (f"<script type='application/json' id='data'>{_page_data(story, top)}</script>"
+                  f"<script>{(HERE / 'page.js').read_text(encoding='utf-8')}</script>")
+    checks = "".join(f"<li>{_e(c)}</li>" for c in story.checks) or "<li>Nothing unusual found.</li>"
+    css = (HERE / "page.css").read_text(encoding="utf-8")
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{e(TITLE)}</title><style>{CSS}</style></head>
+<title>{_e(TITLE)}</title><style>{css}</style>
+<script>document.documentElement.className = "js"</script></head>
 <body><main>
-<h1>{e(TITLE)}</h1>
-<p class="muted">A snapshot of CPCB's real-time air quality feed. Newest reading: {e(_when(story))}.</p>
-<div class="stats">{stats}</div>
-<ul class="points">{points}</ul>
-{''.join(body)}
-<h2>Checks on this snapshot</h2><ul>{checks}</ul>
-<h2>How these numbers are made</h2><p>{e(METHOD)}</p>
-<footer><p>{e(credit)}</p><p>File read: {e(story.source)}</p>
-<p>Made by india-live-data, a Tactical Hacker project.</p></footer>
-</main></body></html>
+{content}
+<div class="notes"><h2>Checks on this snapshot</h2><ul>{checks}</ul>
+<h2>How these numbers are made</h2><p>{_e(METHOD)}</p>
+<footer><p>{_e(credit)}</p><p>File read: {_e(story.source)}</p>
+<p>Made by india-live-data, a Tactical Hacker project.</p></footer></div>
+</main>{script}</body></html>
 """
