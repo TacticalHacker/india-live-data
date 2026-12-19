@@ -1,13 +1,14 @@
 # Infrastructure design (first version)
 
-Status: proposed, 18 December 2026. Nothing is deployed yet. This is the plan the
+Status: proposed, 18 December 2026; storage moved from Cloudflare R2 to S3 on
+19 December 2026. Nothing is deployed yet. This is the plan the
 `sst.config.ts` in this repo follows; change both together.
 
 ## In one paragraph
 
 A small Python job runs once a day in AWS Lambda in Mumbai. It downloads one
 data.gov.in feed in full, tidies it with DuckDB, and uploads Parquet, CSV and a
-small JSON manifest to a public Cloudflare R2 bucket. SST describes all of it in
+small JSON manifest to a public S3 bucket in the same region. SST describes all of it in
 one TypeScript file, `sst.config.ts`. The job itself is the same Python CLI we
 run on our laptops, so the Lambda is only a thin wrapper.
 
@@ -17,13 +18,13 @@ flowchart LR
     subgraph AWS["AWS ap-south-1 (Mumbai)"]
         L["Lambda, Python 3.12<br/>functions/.../daily.py"] --> P["pipeline.publish<br/>(same code as the CLI)"]
         P --> D["DuckDB in /tmp<br/>types, NULLs, fetched_at"]
-        SEC["SST secrets<br/>API key, R2 token"] -.-> L
+        SEC["SST secret<br/>data.gov.in API key"] -.-> L
+        D --> F["Parquet + CSV + manifest"]
+        F -- "Lambda's IAM role" --> B["S3 bucket<br/>dated copies + latest.*"]
     end
     P -- "HTTPS, 1 request/s" --> G["api.data.gov.in<br/>(answers Indian IPs only)"]
-    D --> F["Parquet + CSV + manifest"]
-    F -- "S3 API" --> R2["Cloudflare R2 bucket<br/>dated copies + latest.*"]
-    R2 --> U["Anyone: Excel, DuckDB,<br/>pandas, curl"]
-    LAP["Laptop<br/>python -m pipeline publish"] -. "backfills, debugging" .-> R2
+    B -- "public GET" --> U["Anyone: Excel, DuckDB,<br/>pandas, curl"]
+    LAP["Laptop<br/>python -m pipeline publish"] -. "backfills, debugging" .-> B
 ```
 
 ## Decisions
@@ -31,15 +32,15 @@ flowchart LR
 | Question | Choice | Why |
 |---|---|---|
 | Server or serverless | **Serverless (Lambda)** | The job runs for about a minute a day and sits idle the rest. Lambda costs nothing at this size and there is no box to patch or watch. |
-| Infra tool | **SST v4** (TypeScript config) | One file describes AWS and Cloudflare together. Roshan already used SST for the DCGAN site. The config is TypeScript, but all pipeline code stays Python, so Nikhil never has to touch it. |
+| Infra tool | **SST v4** (TypeScript config) | One file describes the whole setup. Roshan already used SST for the DCGAN site. The config is TypeScript, but all pipeline code stays Python, so Nikhil never has to touch it. |
 | Account and stage | **AWS account `120221317545`, stage `prod`** | One account just for this project. `sst.config.ts` refuses to deploy with credentials for any other account (the AWS provider's `allowedAccountIds`, plus an early check with a clear message). `prod` is the only long-lived stage; any other stage is for trying things out and stays private. |
 | Region | **AWS ap-south-1 (Mumbai)** | data.gov.in blocks requests from outside India, so the fetcher has to run on an Indian network. GitHub Actions runners are outside India and can't fetch. |
 | Schedule | **Daily, 07:30 IST** (SST `CronV2` with `timezone: Asia/Kolkata`) | A daily snapshot is enough to start. Air quality changes hourly; moving to hourly is a one-line change (open question below). |
 | Code shape | **Python CLI with a thin Lambda wrapper** | `python -m pipeline publish air-quality` does the work anywhere. `functions/src/ild_functions/daily.py` only reads settings and calls it. Bugs can be reproduced on a laptop. |
 | Processing | **DuckDB** | Already used by the probe. Reads the API's JSON, gives each column a real type (number, date, timestamp, text), turns `NA` into NULL and writes Parquet and CSV, with no pandas. |
 | Output format | **Parquet + CSV + JSON manifest** | Parquet for data tools, CSV (with a UTF-8 BOM) for Excel, manifest for row counts, column types and the credit line. |
-| Storage | **Cloudflare R2** | S3-compatible and no fees for downloads, which is the main cost of a public mirror. The bucket is created from `sst.config.ts`. |
-| Public access | **r2.dev address, `prod` stage only** | The simplest way to make files public. Other stages (`sst dev`, personal stages) stay private. |
+| Storage | **S3 in ap-south-1** | Everything stays in one AWS account: the Lambda writes with its own IAM role (SST `link`), so there are no storage keys and no second provider. Downloads cost nothing until AWS's free 100 GB a month of data out is used up (see Cost). The bucket is created from `sst.config.ts`. |
+| Public access | **Public read, `prod` stage only** (SST `access: "public"`) | Anyone can download a file by its address (`s3:GetObject`); nobody can list the bucket or change files. Other stages (`sst dev`, personal stages) stay private. |
 | Lambda packaging | **zip, x86_64** | SST builds Python Lambdas from a uv workspace and installs Linux wheels for the Lambda runtime (manylinux_2_28 for Python 3.12) even when deploying from a Mac. DuckDB and boto3 fit well under the 250 MB unzipped limit. If that ever fails, switch to `python: { container: true }` (needs Docker). |
 
 What we didn't pick:
@@ -47,7 +48,7 @@ What we didn't pick:
 - **Lightsail** (about $5 a month): easy cron and no time limit, but a server that is idle almost all day and needs updates and watching.
 - **GitHub Actions**: free and simple, but its runners are outside India, so data.gov.in won't answer.
 - **Supabase or another database**: nobody needs to query live; plain files are cheaper, faster and easier to download.
-- **S3 for public files**: works, but AWS charges for every GB downloaded. R2 doesn't.
+- **Cloudflare R2** (the first version of this design): no download fees at all, but it needs a Cloudflare account, an API token for SST and storage keys for the Lambda. At our size S3 costs the same (nothing) with less setup. R2 is the fallback if downloads grow; see Cost.
 
 ## Files in the bucket
 
@@ -94,13 +95,12 @@ name is often a person's name. GODL also doesn't cover personal information. So:
 | Secret | Where it lives | How it's set |
 |---|---|---|
 | `DatagovApiKey` | SST secret (encrypted in the app's state in our AWS account) | `npx sst secret set DatagovApiKey ... --stage prod` |
-| `R2AccessKeyId`, `R2SecretAccessKey` | SST secrets | an R2 API token with Object Read & Write on this bucket only |
-| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_DEFAULT_ACCOUNT_ID` | the deployer's shell only | used by SST to create the bucket |
 | AWS credentials | the deployer's AWS profile for account `120221317545` | used by SST to deploy; other accounts are refused |
 
-None of these are ever committed. The Lambda receives the secrets as environment
-variables, which anyone with Lambda console access in the account can read. That's
-acceptable for two people; see the open questions.
+Neither is ever committed. There are no storage keys: the Lambda writes to S3 with
+its own IAM role, which SST's `link` limits to this bucket. The Lambda receives the
+API key as an environment variable, which anyone with Lambda console access in the
+account can read. That's acceptable for two people; see the open questions.
 
 ## Backfills and big jobs
 
@@ -122,8 +122,15 @@ prices, not checked against a bill:
 
 - Lambda: about 1 minute at 1 GB a day, roughly 2,000 GB-seconds a month (free tier: 400,000).
 - EventBridge Scheduler: 30 invocations a month (free tier: 14 million).
-- R2: under 1 GB a year for air quality (10 GB a month free; downloads always free).
-- AWS data out to R2: a few MB a day.
+- S3 storage: under 1 GB a year for air quality, a few US cents a month at most.
+- S3 requests: 6 uploads a day, and downloads at fractions of a cent per thousand.
+- Downloads (data out to the internet): AWS gives 100 GB a month free across the
+  account. Air quality's `latest.csv` is well under 1 MB, so that covers well over
+  100,000 downloads a month. After that it's roughly $0.11 per GB from Mumbai.
+
+If downloads ever grow past the free 100 GB, move the files to Cloudflare R2,
+which has no download fees. The upload code already takes an S3-compatible
+endpoint (`S3_ENDPOINT_URL`), so the switch is mostly in `sst.config.ts`.
 - CloudWatch Logs: a few KB a day.
 
 ## Open questions
@@ -133,8 +140,8 @@ prices, not checked against a bill:
    deploy. If it refuses, fall back to Lightsail in Mumbai or a laptop job.
 2. **Hourly air quality?** The feed changes every hour. Hourly runs cost about the
    same (still free tier). Changing `schedule` to `rate(1 hour)` is enough.
-3. **Custom domain** (for example `data.tacticalhacker...`) instead of r2.dev, which is
-   rate limited and meant for light use. Needs a Cloudflare zone we own.
+3. **Custom domain** (for example `data.tacticalhacker...`) instead of the long S3
+   address. Needs CloudFront (or Cloudflare in front) and a domain we own.
 4. **Secrets in env vars or SST links?** SST links keep secrets encrypted in the
    function bundle but need the `sst-sdk` Python package (installed from git).
 5. **Alerts**: a failed run today only shows in CloudWatch. An alarm on Lambda

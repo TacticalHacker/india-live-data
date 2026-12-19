@@ -5,7 +5,7 @@ milestone M0: a probe (`python -m pipeline check|probe|find|export`) that
 measures each feed in `feeds/*.yaml` and saves samples under `probe-output/`.
 
 - Code: `pipeline/` (`api.py` client, `probe.py`, `config.py`, `envfile.py`, `__main__.py` CLI)
-- Daily job: `pipeline/publish.py` (fetch, Parquet + CSV, upload to R2); Lambda wrapper in
+- Daily job: `pipeline/publish.py` (fetch, Parquet + CSV, upload to S3); Lambda wrapper in
   `functions/src/ild_functions/daily.py`; infra in `sst.config.ts`, design in `docs/design/infra.md`
 - Feeds with `public: false` (Udyam) must never be published
 - Feeds: one YAML per feed in `feeds/`

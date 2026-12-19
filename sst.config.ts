@@ -7,8 +7,10 @@
  * - A daily Cron in AWS Mumbai (ap-south-1) starts a Python Lambda, because
  *   api.data.gov.in only answers from Indian networks.
  * - The Lambda runs `pipeline.publish` for one feed and uploads Parquet, CSV
- *   and a JSON manifest to a Cloudflare R2 bucket (no download fees).
- * - Secrets are SST secrets, set with `npx sst secret set`; never in git.
+ *   and a JSON manifest to a public S3 bucket in the same region. It writes
+ *   with its own IAM role, so there are no storage keys.
+ * - The data.gov.in API key is an SST secret, set with `npx sst secret set`;
+ *   never in git.
  *
  * Nothing here is deployed until someone runs `npx sst deploy --stage prod`.
  *
@@ -33,8 +35,6 @@ export default $config({
       home: "aws",
       providers: {
         aws: { region: "ap-south-1", allowedAccountIds: [AWS_ACCOUNT_ID] },
-        // The same provider version SST's own Cloudflare components use.
-        cloudflare: "6.15.0",
       },
     };
   },
@@ -49,39 +49,19 @@ export default $config({
       );
     }
 
-    const accountId = process.env.CLOUDFLARE_DEFAULT_ACCOUNT_ID;
-    if (!accountId) {
-      throw new Error(
-        "Set CLOUDFLARE_DEFAULT_ACCOUNT_ID (and CLOUDFLARE_API_TOKEN) before deploying. See README.md.",
-      );
-    }
     const isProd = $app.stage === PROD_STAGE;
 
     // --- Secrets: `npx sst secret set <Name> <value> --stage <stage>` -------------
     const datagovApiKey = new sst.Secret("DatagovApiKey");
-    // An R2 API token (Object Read & Write, this bucket only). R2 speaks the S3 API,
-    // so the Lambda uploads with boto3 using these.
-    const r2AccessKeyId = new sst.Secret("R2AccessKeyId");
-    const r2SecretAccessKey = new sst.Secret("R2SecretAccessKey");
 
-    // --- Storage: public files on Cloudflare R2 ----------------------------------
-    const bucket = new sst.cloudflare.Bucket("Data", {
-      transform: {
-        // Store the data near Mumbai. Only honoured when the bucket is first created.
-        bucket: { location: "apac" },
-      },
+    // --- Storage: public files on S3 in ap-south-1 --------------------------------
+    // In the prod stage anyone can download a file (s3:GetObject on every object;
+    // nobody can list or write). Other stages stay private. If download traffic ever
+    // outgrows AWS's free data-out allowance, Cloudflare R2 is the fallback: the
+    // upload code already takes an S3-compatible endpoint (docs/design/infra.md).
+    const bucket = new sst.aws.Bucket("Data", {
+      access: isProd ? "public" : undefined,
     });
-
-    // Public read access through Cloudflare's r2.dev address, for the prod stage only.
-    // r2.dev is rate limited and meant for light use; a custom domain is the next
-    // step (open question in docs/design/infra.md).
-    const publicDomain = isProd
-      ? new cloudflare.R2ManagedDomain("DataPublicUrl", {
-          accountId,
-          bucketName: bucket.name,
-          enabled: true,
-        })
-      : undefined;
 
     // --- Daily job ------------------------------------------------------------------
     // One Cron per feed. Start with air quality: small (about 4,000 rows), no
@@ -97,19 +77,20 @@ export default $config({
         architecture: "x86_64",
         timeout: "5 minutes",
         memory: "1024 MB",
+        // link gives the Lambda's IAM role access to the bucket.
+        link: [bucket],
         environment: {
           DATAGOV_API_KEY: datagovApiKey.value,
-          R2_BUCKET: bucket.name,
-          R2_ACCOUNT_ID: accountId,
-          R2_ACCESS_KEY_ID: r2AccessKeyId.value,
-          R2_SECRET_ACCESS_KEY: r2SecretAccessKey.value,
+          DATA_BUCKET: bucket.name,
         },
       },
     });
 
     return {
       bucket: bucket.name,
-      publicUrl: publicDomain ? $interpolate`https://${publicDomain.domain}` : "private (not the prod stage)",
+      publicUrl: isProd
+        ? $interpolate`https://${bucket.name}.s3.ap-south-1.amazonaws.com/air-quality/latest.csv`
+        : "private (not the prod stage)",
       airQualityFunction: airQuality.nodes.function.name,
     };
   },

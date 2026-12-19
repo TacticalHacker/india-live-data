@@ -3,7 +3,7 @@
 This is the daily job. It runs the same way on a laptop and in AWS Lambda:
 
     python -m pipeline publish air-quality            # files under publish-output/
-    python -m pipeline publish air-quality --upload   # and copy them to Cloudflare R2
+    python -m pipeline publish air-quality --upload   # and copy them to S3
 
 Steps:
 
@@ -14,7 +14,7 @@ Steps:
    when we pulled the data.
 3. Write ``<feed>.parquet``, ``<feed>.csv`` and ``<feed>.json`` (a manifest with
    row count, columns and the credit line data.gov.in's licence asks for).
-4. Optionally upload them to R2 twice: a dated copy that is never overwritten,
+4. Optionally upload them to S3 twice: a dated copy that is never overwritten,
    and ``latest.*`` that always points at the newest pull.
 
 Feeds that can hold personal data (``public: false`` in their YAML) are refused
@@ -226,31 +226,37 @@ def write_outputs(rows: list[dict[str, Any]], feed: Feed, out_dir: Path, fetched
 
 # -- upload ----------------------------------------------------------------------------
 
+DEFAULT_REGION = "ap-south-1"
+
+
 @dataclass
-class R2Target:
-    """Where to upload. R2 speaks the S3 API, so boto3 works with its endpoint."""
+class S3Target:
+    """Where to upload: an S3 bucket.
+
+    Credentials come from boto3's usual chain: the Lambda's own IAM role in AWS,
+    or your AWS profile (AWS_PROFILE) on a laptop. No keys are passed around.
+    ``endpoint_url`` is only for an S3-compatible store such as Cloudflare R2,
+    the fallback if download costs ever grow (docs/design/infra.md).
+    """
     bucket: str
-    account_id: str
-    access_key_id: str
-    secret_access_key: str
+    region: str = DEFAULT_REGION
     prefix: str = ""
+    endpoint_url: str | None = None
 
     @property
-    def endpoint(self) -> str:
-        return f"https://{self.account_id}.r2.cloudflarestorage.com"
+    def public_base_url(self) -> str:
+        return f"https://{self.bucket}.s3.{self.region}.amazonaws.com"
 
     @classmethod
-    def from_env(cls, env: dict[str, str] | None = None) -> "R2Target":
+    def from_env(cls, env: dict[str, str] | None = None) -> "S3Target":
         env = dict(os.environ if env is None else env)
-        names = ("R2_BUCKET", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
-        missing = [n for n in names if not env.get(n)]
-        if missing:
-            raise PublishError("Can't upload: set " + ", ".join(missing) +
-                               " (see README.md, 'Deploy the daily job').")
-        return cls(bucket=env["R2_BUCKET"], account_id=env["R2_ACCOUNT_ID"],
-                   access_key_id=env["R2_ACCESS_KEY_ID"],
-                   secret_access_key=env["R2_SECRET_ACCESS_KEY"],
-                   prefix=env.get("R2_PREFIX", "").strip("/"))
+        if not env.get("DATA_BUCKET"):
+            raise PublishError("Can't upload: set DATA_BUCKET to the bucket name "
+                               "(the `bucket` output of `sst deploy`; see README.md).")
+        return cls(bucket=env["DATA_BUCKET"],
+                   region=env.get("DATA_BUCKET_REGION") or env.get("AWS_REGION") or DEFAULT_REGION,
+                   prefix=env.get("DATA_PREFIX", "").strip("/"),
+                   endpoint_url=env.get("S3_ENDPOINT_URL") or None)
 
 
 CONTENT_TYPES = {
@@ -275,14 +281,13 @@ def object_keys(result: PublishResult, prefix: str = "") -> dict[str, list[str]]
             for kind in result.files}
 
 
-def upload(result: PublishResult, target: R2Target, s3_client: Any = None) -> list[str]:
+def upload(result: PublishResult, target: S3Target, s3_client: Any = None) -> list[str]:
     """Upload the files. Dated copies go first, latest.* last, so latest never points at
     a run that only half uploaded."""
     if s3_client is None:
         import boto3  # only needed when uploading
-        s3_client = boto3.client("s3", endpoint_url=target.endpoint, region_name="auto",
-                                 aws_access_key_id=target.access_key_id,
-                                 aws_secret_access_key=target.secret_access_key)
+        s3_client = boto3.client("s3", region_name=target.region,
+                                 endpoint_url=target.endpoint_url)
     keys = object_keys(result, target.prefix)
     done: list[str] = []
     for position in (0, 1):
@@ -301,7 +306,7 @@ def upload(result: PublishResult, target: R2Target, s3_client: Any = None) -> li
 # -- the whole job ---------------------------------------------------------------------
 
 def publish_feed(client: DataGovClient, feed: Feed, out_dir: Path, *,
-                 target: R2Target | None = None, page_size: int = DEFAULT_PAGE_SIZE,
+                 target: S3Target | None = None, page_size: int = DEFAULT_PAGE_SIZE,
                  max_rows: int = DEFAULT_MAX_ROWS, s3_client: Any = None,
                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
                  log: Callable[[str], None] = lambda _m: None) -> PublishResult:
@@ -317,5 +322,5 @@ def publish_feed(client: DataGovClient, feed: Feed, out_dir: Path, *,
     log(f"  wrote {result.rows:,} rows to {out_dir}")
     if target is not None:
         keys = upload(result, target, s3_client=s3_client)
-        log(f"  uploaded {len(keys)} files to r2://{target.bucket}")
+        log(f"  uploaded {len(keys)} files to s3://{target.bucket}")
     return result
