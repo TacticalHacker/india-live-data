@@ -117,7 +117,7 @@ issue or pull request.
   `probe-output/csv/<feed>.csv`, which Excel opens. No key or network needed.
 - `publish`: downloads whole feeds and writes `<feed>.parquet`, `<feed>.csv` and
   `<feed>.json` (row count, column types, credit line) under `publish-output/`.
-  Add `--upload` to copy them to Cloudflare R2. This is the daily job; the
+  Add `--upload` to copy them to the public S3 bucket. This is the daily job; the
   Lambda runs the same code. Feeds marked `public: false` (Udyam) are refused.
 
 Two feeds take about 16 requests, so a probe run takes a minute or two.
@@ -146,9 +146,10 @@ API button and copy the id after `/resource/` in the URL. Paste it as
 
 ## Deploy the daily job
 
-The daily job runs in AWS Lambda in Mumbai and publishes to Cloudflare R2. The
-design and the reasons are in [docs/design/infra.md](docs/design/infra.md); the
-setup is in `sst.config.ts`. Deploying is a manual step: nothing deploys on push.
+The daily job runs in AWS Lambda in Mumbai and publishes to a public S3 bucket in
+the same region. The design and the reasons are in
+[docs/design/infra.md](docs/design/infra.md); the setup is in `sst.config.ts`.
+Deploying is a manual step: nothing deploys on push.
 
 There is one stage, `prod`, in AWS account `120221317545`. Every command below
 passes `--stage prod`.
@@ -160,16 +161,15 @@ You need, on the machine you deploy from:
 - An AWS profile for the india-live-data AWS account, `120221317545`, that can deploy
   to ap-south-1. `sst deploy` and `sst diff` stop before creating any of the app's
   resources if your credentials are for another account. `sst secret set` has no
-  such check, so run `aws sts get-caller-identity` first and confirm the account.
-- A Cloudflare account with R2 turned on
+  such check, so confirm the account first (step 1).
 
-1. Create a Cloudflare API token (My Profile or Manage Account > API Tokens) with
-   **Account > Workers R2 Storage > Edit**. Then, in your shell:
+No storage keys are needed: the Lambda writes to the bucket with its own IAM role.
+
+1. Pick the AWS profile and check it is the right account:
 
    ```bash
-   export CLOUDFLARE_API_TOKEN=...          # never commit this
-   export CLOUDFLARE_DEFAULT_ACCOUNT_ID=... # Cloudflare dashboard, right-hand side
    export AWS_PROFILE=...                   # profile for account 120221317545
+   aws sts get-caller-identity              # "Account" must be 120221317545
    ```
 
 2. Install SST and lock the Python workspace (commit `uv.lock` and the lockfile):
@@ -179,15 +179,11 @@ You need, on the machine you deploy from:
    uv lock
    ```
 
-3. Create an R2 API token for the job (R2 > Manage API tokens > Create, **Object
-   Read & Write**). You can limit it to the bucket after the first deploy creates it.
-   Then store the secrets in SST. They are encrypted in our AWS account and never
-   written to the repo:
+3. Store the data.gov.in key as an SST secret. It is encrypted in our AWS account
+   and never written to the repo:
 
    ```bash
    npx sst secret set DatagovApiKey <data.gov.in key> --stage prod
-   npx sst secret set R2AccessKeyId <access key id> --stage prod
-   npx sst secret set R2SecretAccessKey <secret access key> --stage prod
    ```
 
 4. Check what will be created, then deploy:
@@ -197,8 +193,9 @@ You need, on the machine you deploy from:
    pnpm run deploy    # sst deploy --stage prod
    ```
 
-   This creates the R2 bucket (public through an r2.dev address, shown as
-   `publicUrl`), the Lambda and its daily 07:30 IST schedule.
+   This creates the S3 bucket (anyone can download its files; nobody can list or
+   change them), the Lambda and its daily 07:30 IST schedule. The `publicUrl`
+   output is the address of the newest air-quality CSV.
 
 5. Run it once by hand instead of waiting for 07:30. In the AWS console, open the
    Lambda named in the `airQualityFunction` output, and test it with the event
@@ -206,12 +203,14 @@ You need, on the machine you deploy from:
    uploaded. If it fails with a timeout or a refused connection, data.gov.in may
    be blocking AWS addresses (open question 1 in the design doc).
 
-To run the same job from your laptop (on an Indian network), put the R2 values in
-your environment and add `--upload`:
+Files are at `https://<bucket>.s3.ap-south-1.amazonaws.com/<feed>/latest.csv`
+(and `.parquet`, `.json`), with dated copies under `<feed>/YYYY/MM/DD/`.
+
+To run the same job from your laptop (on an Indian network), use the same AWS
+profile and add `--upload`:
 
 ```bash
-export R2_BUCKET=<bucket output> R2_ACCOUNT_ID=<Cloudflare account id>
-export R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=...
+export DATA_BUCKET=<bucket output>
 python -m pipeline publish air-quality --upload
 ```
 

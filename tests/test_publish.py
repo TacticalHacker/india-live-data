@@ -1,7 +1,7 @@
 """Tests for the daily publish job and its Lambda wrapper.
 
 Like the probe tests, these use the fake API and synthetic samples: no key, no
-network, no AWS or Cloudflare. Uploads go to a fake S3 client.
+network, no AWS. Uploads go to a fake S3 client.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import duckdb
 import pytest
 
 from pipeline.config import FEEDS_DIR, load_feeds
-from pipeline.publish import (PublishError, R2Target, credit_line, fetch_all, object_keys,
+from pipeline.publish import (PublishError, S3Target, credit_line, fetch_all, object_keys,
                               publish_feed, upload, write_outputs)
 from tests.test_probe import AQ, KEY, ROOT, make_api, make_client
 
@@ -30,8 +30,7 @@ class FakeS3:
         self.uploads.append((filename, bucket, key, ExtraArgs or {}))
 
 
-TARGET = R2Target(bucket="ild-data", account_id="acct123", access_key_id="id",
-                  secret_access_key="secret")
+TARGET = S3Target(bucket="ild-data")
 
 
 def air_quality():
@@ -145,12 +144,15 @@ def test_feeds_without_personal_data_stay_public():
     assert feeds["air-quality"].public and feeds["mandi-prices"].public
 
 
-def test_r2_target_from_env_lists_missing_variables():
-    with pytest.raises(PublishError, match="R2_ACCESS_KEY_ID"):
-        R2Target.from_env({"R2_BUCKET": "b", "R2_ACCOUNT_ID": "a"})
-    t = R2Target.from_env({"R2_BUCKET": "b", "R2_ACCOUNT_ID": "a", "R2_ACCESS_KEY_ID": "i",
-                           "R2_SECRET_ACCESS_KEY": "s"})
-    assert t.endpoint == "https://a.r2.cloudflarestorage.com"
+def test_s3_target_from_env():
+    with pytest.raises(PublishError, match="DATA_BUCKET"):
+        S3Target.from_env({})
+    t = S3Target.from_env({"DATA_BUCKET": "b", "AWS_REGION": "ap-south-1", "DATA_PREFIX": "/v1/"})
+    assert (t.bucket, t.region, t.prefix, t.endpoint_url) == ("b", "ap-south-1", "v1", None)
+    assert t.public_base_url == "https://b.s3.ap-south-1.amazonaws.com"
+    # An S3-compatible store (the R2 fallback) only needs an endpoint.
+    r2 = S3Target.from_env({"DATA_BUCKET": "b", "S3_ENDPOINT_URL": "https://x.example"})
+    assert r2.endpoint_url == "https://x.example" and r2.region == "ap-south-1"
 
 
 def test_lambda_handler_runs_one_feed(tmp_path, monkeypatch):
@@ -170,9 +172,7 @@ def test_lambda_handler_runs_one_feed(tmp_path, monkeypatch):
     monkeypatch.setattr(daily, "publish_feed", fake_publish)
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("DATAGOV_API_KEY", KEY)
-    for name, value in {"R2_BUCKET": "ild-data", "R2_ACCOUNT_ID": "acct",
-                        "R2_ACCESS_KEY_ID": "i", "R2_SECRET_ACCESS_KEY": "s"}.items():
-        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("DATA_BUCKET", "ild-data")
     monkeypatch.setattr(daily.DataGovClient, "_wait_turn", lambda self: None)
 
     summary = daily.handler({"feed": "air-quality"}, None)

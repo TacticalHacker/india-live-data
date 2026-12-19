@@ -1,4 +1,4 @@
-"""Daily Lambda: publish one feed to Cloudflare R2.
+"""Daily Lambda: publish one feed to the public S3 bucket.
 
 SST's Cron starts this with an event like ``{"feed": "air-quality"}``. All the
 work happens in ``pipeline.publish``, so the same job runs on a laptop with
@@ -7,8 +7,8 @@ work happens in ``pipeline.publish``, so the same job runs on a laptop with
 Settings come from environment variables that sst.config.ts sets:
 
 * ``DATAGOV_API_KEY``: from the SST secret ``DatagovApiKey``
-* ``R2_BUCKET``, ``R2_ACCOUNT_ID``: the bucket SST created and its account
-* ``R2_ACCESS_KEY_ID``, ``R2_SECRET_ACCESS_KEY``: from SST secrets
+* ``DATA_BUCKET``: the bucket SST created. The Lambda writes to it with its own
+  IAM role (SST's ``link`` grants that), so there are no storage keys.
 
 The key is never printed: the client redacts it from every error message.
 """
@@ -22,7 +22,7 @@ from typing import Any
 
 from pipeline.api import DataGovClient
 from pipeline.config import load_feeds
-from pipeline.publish import R2Target, publish_feed
+from pipeline.publish import S3Target, publish_feed
 
 
 def handler(event: dict[str, Any] | None, context: Any = None) -> dict[str, Any]:
@@ -39,7 +39,7 @@ def handler(event: dict[str, Any] | None, context: Any = None) -> dict[str, Any]
     # so use a fresh folder each time and remove it afterwards.
     out_dir = Path(tempfile.mkdtemp(prefix=f"{feed_name}-", dir=os.environ.get("TMPDIR", "/tmp")))
     try:
-        result = publish_feed(client, feeds[feed_name], out_dir, target=R2Target.from_env(),
+        result = publish_feed(client, feeds[feed_name], out_dir, target=S3Target.from_env(),
                               log=print)
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)

@@ -14,7 +14,7 @@ from .api import DEFAULT_BASE_URL, ApiError, DataGovClient
 from .config import FEEDS_DIR, UUID_RE, Feed, load_feeds
 from .envfile import PLACEHOLDER_VALUES, load_env_file
 from .probe import DEFAULT_PAGE_SIZES, check_reachability, probe_feed, save_results
-from .publish import DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, PublishError, R2Target, publish_feed
+from .publish import DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, PublishError, S3Target, publish_feed
 
 KEY_ENV = "DATAGOV_API_KEY"
 
@@ -136,7 +136,7 @@ def cmd_export(args) -> int:
 
 
 def cmd_publish(args) -> int:
-    """Fetch whole feeds and write Parquet + CSV; with --upload, copy them to R2."""
+    """Fetch whole feeds and write Parquet + CSV; with --upload, copy them to S3."""
     feeds = load_feeds(Path(args.feeds_dir))
     unknown = [n for n in args.feeds if n not in feeds]
     if unknown:
@@ -144,7 +144,7 @@ def cmd_publish(args) -> int:
     target = None
     if args.upload:
         try:
-            target = R2Target.from_env()
+            target = S3Target.from_env()
         except PublishError as e:
             sys.exit(str(e))
     client = _client(args, need_key=True)
@@ -199,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     pu.add_argument("--max-rows", type=int, default=DEFAULT_MAX_ROWS,
                     help="stop if a feed is bigger than this (default %(default)s)")
     pu.add_argument("--upload", action="store_true",
-                    help="also upload to Cloudflare R2 (needs the R2_* variables)")
+                    help="also upload to S3 (needs DATA_BUCKET and AWS credentials)")
     pu.set_defaults(func=cmd_publish)
 
     args = p.parse_args(argv)
