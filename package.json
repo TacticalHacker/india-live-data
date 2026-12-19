@@ -4,8 +4,8 @@
   "description": "SST config for the daily data.gov.in job. The pipeline itself is Python (pipeline/).",
   "type": "module",
   "scripts": {
-    "deploy": "sst deploy --stage production",
-    "diff": "sst diff --stage production",
+    "deploy": "sst deploy --stage prod",
+    "diff": "sst diff --stage prod",
     "dev": "sst dev"
   },
   "devDependencies": {

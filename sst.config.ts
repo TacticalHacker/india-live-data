@@ -10,31 +10,52 @@
  *   and a JSON manifest to a Cloudflare R2 bucket (no download fees).
  * - Secrets are SST secrets, set with `npx sst secret set`; never in git.
  *
- * Nothing here is deployed until someone runs `npx sst deploy`.
+ * Nothing here is deployed until someone runs `npx sst deploy --stage prod`.
+ *
+ * Deploys only go to the india-live-data AWS account (AWS_ACCOUNT_ID below):
+ * the AWS provider refuses any other account, and run() checks it first with
+ * a clear message.
  */
+
+// The india-live-data AWS account. Not a secret: an account id alone gives no access.
+const AWS_ACCOUNT_ID = "385276821628";
+// The one long-lived stage. Other stages (`sst dev`, personal stages) are for trying
+// things out and stay private.
+const PROD_STAGE = "prod";
+
 export default $config({
   app(input) {
     return {
       name: "india-live-data",
-      // Keep the bucket and its files if the production stage is ever removed.
-      removal: input?.stage === "production" ? "retain" : "remove",
-      protect: input?.stage === "production",
+      // Keep the bucket and its files if the prod stage is ever removed.
+      removal: input?.stage === PROD_STAGE ? "retain" : "remove",
+      protect: input?.stage === PROD_STAGE,
       home: "aws",
       providers: {
-        aws: { region: "ap-south-1" },
+        aws: { region: "ap-south-1", allowedAccountIds: [AWS_ACCOUNT_ID] },
         // The same provider version SST's own Cloudflare components use.
         cloudflare: "6.15.0",
       },
     };
   },
   async run() {
+    // Fail early, before creating any of the app's resources, if the AWS credentials are
+    // for another account. (SST's own state storage is set up before this runs.)
+    const caller = await aws.getCallerIdentity({});
+    if (caller.accountId !== AWS_ACCOUNT_ID) {
+      throw new Error(
+        `These AWS credentials are for account ${caller.accountId}, but india-live-data ` +
+          `deploys only to ${AWS_ACCOUNT_ID}. Switch AWS_PROFILE and try again.`,
+      );
+    }
+
     const accountId = process.env.CLOUDFLARE_DEFAULT_ACCOUNT_ID;
     if (!accountId) {
       throw new Error(
         "Set CLOUDFLARE_DEFAULT_ACCOUNT_ID (and CLOUDFLARE_API_TOKEN) before deploying. See README.md.",
       );
     }
-    const isProduction = $app.stage === "production";
+    const isProd = $app.stage === PROD_STAGE;
 
     // --- Secrets: `npx sst secret set <Name> <value> --stage <stage>` -------------
     const datagovApiKey = new sst.Secret("DatagovApiKey");
@@ -51,10 +72,10 @@ export default $config({
       },
     });
 
-    // Public read access through Cloudflare's r2.dev address, for production only.
+    // Public read access through Cloudflare's r2.dev address, for the prod stage only.
     // r2.dev is rate limited and meant for light use; a custom domain is the next
     // step (open question in docs/design/infra.md).
-    const publicDomain = isProduction
+    const publicDomain = isProd
       ? new cloudflare.R2ManagedDomain("DataPublicUrl", {
           accountId,
           bucketName: bucket.name,
@@ -88,7 +109,7 @@ export default $config({
 
     return {
       bucket: bucket.name,
-      publicUrl: publicDomain ? $interpolate`https://${publicDomain.domain}` : "private (not production)",
+      publicUrl: publicDomain ? $interpolate`https://${publicDomain.domain}` : "private (not the prod stage)",
       airQualityFunction: airQuality.nodes.function.name,
     };
   },
