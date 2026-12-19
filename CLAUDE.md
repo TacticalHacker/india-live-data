@@ -9,6 +9,8 @@ measures each feed in `feeds/*.yaml` and saves samples under `probe-output/`.
   `functions/src/ild_functions/daily.py`; infra in `sst.config.ts`, design in `docs/design/infra.md`
 - Feeds with `public: false` (Udyam) must never be published
 - Feeds: one YAML per feed in `feeds/`
+- Data stories: `stories/<name>/` read published files and write a page to `publish-output/stories/`
+  (`python -m stories.air_quality_today`); findings come from the data, never hand-written
 - Tests: `python -m pytest -q` (fake API, synthetic samples in `tests/samples/`, no key or network)
 - The API key lives in `.env` (`DATAGOV_API_KEY`). Never print, log, commit or paste it.
 
