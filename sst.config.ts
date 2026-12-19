@@ -9,8 +9,11 @@
  * - The Lambda runs `pipeline.publish` for one feed and uploads Parquet, CSV
  *   and a JSON manifest to a public S3 bucket in the same region. It writes
  *   with its own IAM role, so there are no storage keys.
- * - The data.gov.in API key is an SST secret, set with `npx sst secret set`;
- *   never in git.
+ * - The data.gov.in API key is an SSM Parameter Store SecureString
+ *   (/india-live/<stage>/data-gov-in-api-key) that we create with the AWS CLI.
+ *   The Lambda reads it at run time; it is never in git or in SST's state.
+ * - Every AWS resource SST creates gets the tags in TAGS below, set once on
+ *   the AWS provider.
  *
  * Nothing here is deployed until someone runs `npx sst deploy --stage prod`.
  *
@@ -24,6 +27,15 @@ const AWS_ACCOUNT_ID = "120221317545";
 // The one long-lived stage. Other stages (`sst dev`, personal stages) are for trying
 // things out and stay private.
 const PROD_STAGE = "prod";
+const REGION = "ap-south-1";
+
+// Tags for every AWS resource this app creates, in one place. They go on the AWS
+// provider's defaultTags, so each resource that supports tags gets them (SST adds
+// its own sst:app and sst:stage next to them). See docs/design/infra.md, "Tags".
+const TAGS = {
+  project: "india-live",
+  org: "tactical-hacker",
+};
 
 export default $config({
   app(input) {
@@ -34,7 +46,11 @@ export default $config({
       protect: input?.stage === PROD_STAGE,
       home: "aws",
       providers: {
-        aws: { region: "ap-south-1", allowedAccountIds: [AWS_ACCOUNT_ID] },
+        aws: {
+          region: REGION,
+          allowedAccountIds: [AWS_ACCOUNT_ID],
+          defaultTags: { tags: TAGS },
+        },
       },
     };
   },
@@ -51,8 +67,12 @@ export default $config({
 
     const isProd = $app.stage === PROD_STAGE;
 
-    // --- Secrets: `npx sst secret set <Name> <value> --stage <stage>` -------------
-    const datagovApiKey = new sst.Secret("DatagovApiKey");
+    // --- Secret: the data.gov.in key in Parameter Store ------------------------------
+    // Created by hand with the AWS CLI (README step 3), so the value never passes
+    // through SST. Standard tier, encrypted with the AWS-managed aws/ssm key: no
+    // customer KMS key and no extra cost. The Lambda may read this one parameter only.
+    const apiKeyParam = `/india-live/${$app.stage}/data-gov-in-api-key`;
+    const apiKeyParamArn = `arn:aws:ssm:${REGION}:${AWS_ACCOUNT_ID}:parameter${apiKeyParam}`;
 
     // --- Storage: public files on S3 in ap-south-1 --------------------------------
     // In the prod stage anyone can download a file (s3:GetObject on every object;
@@ -64,6 +84,10 @@ export default $config({
     });
 
     // --- Daily job ------------------------------------------------------------------
+    // EventBridge Scheduler schedules can't carry tags, but the group they sit in can,
+    // so the schedules go in a tagged group of our own instead of "default".
+    const schedules = new aws.scheduler.ScheduleGroup("Schedules", {});
+
     // One Cron per feed. Start with air quality: small (about 4,000 rows), no
     // personal data. Add a feed by copying this block with another event.feed.
     const airQuality = new sst.aws.CronV2("AirQualityDaily", {
@@ -71,6 +95,9 @@ export default $config({
       timezone: "Asia/Kolkata",
       event: { feed: "air-quality" },
       retries: 1,
+      transform: {
+        schedule: { groupName: schedules.name },
+      },
       function: {
         handler: "functions/src/ild_functions/daily.handler",
         runtime: "python3.12",
@@ -79,8 +106,11 @@ export default $config({
         memory: "1024 MB",
         // link gives the Lambda's IAM role access to the bucket.
         link: [bucket],
+        // Read the API key parameter, nothing else in Parameter Store. Decrypting with
+        // the AWS-managed aws/ssm key needs no extra KMS permission.
+        permissions: [{ actions: ["ssm:GetParameter"], resources: [apiKeyParamArn] }],
         environment: {
-          DATAGOV_API_KEY: datagovApiKey.value,
+          DATAGOV_API_KEY_PARAM: apiKeyParam,
           DATA_BUCKET: bucket.name,
         },
       },
@@ -89,9 +119,10 @@ export default $config({
     return {
       bucket: bucket.name,
       publicUrl: isProd
-        ? $interpolate`https://${bucket.name}.s3.ap-south-1.amazonaws.com/air-quality/latest.csv`
+        ? $interpolate`https://${bucket.name}.s3.${REGION}.amazonaws.com/air-quality/latest.csv`
         : "private (not the prod stage)",
       airQualityFunction: airQuality.nodes.function.name,
+      apiKeyParameter: apiKeyParam,
     };
   },
 });

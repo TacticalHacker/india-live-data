@@ -160,8 +160,8 @@ You need, on the machine you deploy from:
 - [uv](https://docs.astral.sh/uv/), which SST uses to package the Python Lambda
 - An AWS profile for the india-live-data AWS account, `120221317545`, that can deploy
   to ap-south-1. `sst deploy` and `sst diff` stop before creating any of the app's
-  resources if your credentials are for another account. `sst secret set` has no
-  such check, so confirm the account first (step 1).
+  resources if your credentials are for another account. The `aws ssm` command in
+  step 3 has no such check, so confirm the account first (step 1).
 
 No storage keys are needed: the Lambda writes to the bucket with its own IAM role.
 
@@ -179,12 +179,23 @@ No storage keys are needed: the Lambda writes to the bucket with its own IAM rol
    uv lock
    ```
 
-3. Store the data.gov.in key as an SST secret. It is encrypted in our AWS account
-   and never written to the repo:
+3. Store the data.gov.in key in SSM Parameter Store as a SecureString. It is
+   encrypted with the AWS-managed `aws/ssm` key (no KMS key of our own, no extra
+   cost) and never written to the repo or to SST's state. `read -s` keeps the key
+   out of your shell history:
 
    ```bash
-   npx sst secret set DatagovApiKey <data.gov.in key> --stage prod
+   read -rs DATAGOV_KEY                     # paste the key, press Enter
+   aws ssm put-parameter --region ap-south-1 \
+     --name /india-live/prod/data-gov-in-api-key \
+     --type SecureString --tier Standard --value "$DATAGOV_KEY" \
+     --tags Key=project,Value=india-live Key=org,Value=tactical-hacker
+   unset DATAGOV_KEY
    ```
+
+   To change the key later, run the same command with `--overwrite` and without
+   `--tags` (AWS doesn't allow both). The Lambda picks up the new key the next time
+   it starts cold.
 
 4. Check what will be created, then deploy:
 
@@ -195,7 +206,9 @@ No storage keys are needed: the Lambda writes to the bucket with its own IAM rol
 
    This creates the S3 bucket (anyone can download its files; nobody can list or
    change them), the Lambda and its daily 07:30 IST schedule. The `publicUrl`
-   output is the address of the newest air-quality CSV.
+   output is the address of the newest air-quality CSV. Every resource gets the
+   tags `project: india-live` and `org: tactical-hacker` (set once in
+   `sst.config.ts`, see the design doc).
 
 5. Run it once by hand instead of waiting for 07:30. In the AWS console, open the
    Lambda named in the `airQualityFunction` output, and test it with the event
