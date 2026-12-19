@@ -227,6 +227,21 @@ export DATA_BUCKET=<bucket output>
 python -m pipeline publish air-quality --upload
 ```
 
+## Data stories
+
+`stories/` turns a published feed into a short page people can read. The first
+one, [Air quality today](stories/air_quality_today/README.md), answers "who is
+breathing the worst air right now, and what is causing it?" from the air-quality
+file the daily job publishes:
+
+```bash
+python -m stories.air_quality_today --bucket <bucket>   # from the deployed job's latest file
+python -m stories.air_quality_today                     # or after `python -m pipeline publish air-quality`
+```
+
+It writes `publish-output/stories/air-quality-today/index.html`. See
+[stories/README.md](stories/README.md).
+
 ## Tests
 
 ```bat
