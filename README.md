@@ -17,7 +17,10 @@ onion prices move this month?" or "which city's air got worse this week?"
 
 So far it can test whether each feed can be fetched and save samples, and
 publish one feed (air quality) as Parquet and CSV. The daily job that does this
-in AWS is set up but not deployed yet: see [Deploy the daily job](#deploy-the-daily-job).
+runs in AWS Mumbai (first deployed 19 December 2026): see
+[Deploy the daily job](#deploy-the-daily-job). A first data story,
+[Air quality today](stories/air_quality_today/README.md), turns that file into a
+readable page.
 
 ## The probe
 
@@ -98,6 +101,21 @@ pip install -r requirements-dev.txt
 cp .env.example .env    # then put your key in .env
 python -m pipeline check
 ```
+
+## Setup on a Mac
+
+```bash
+cd ~/path/to/india-live-data
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+```
+
+That's all the story needs, because it reads the public bucket. To invoke the
+Lambda from the terminal you also need the AWS CLI (`brew install awscli`) and a
+profile for account `120221317545` (see [Deploy the daily job](#deploy-the-daily-job)).
+To run the probe or a local publish, add your key to `.env` as above and stay on an
+Indian network.
 
 ## Get an API key
 
@@ -212,9 +230,19 @@ No storage keys are needed: the Lambda writes to the bucket with its own IAM rol
 
 5. Run it once by hand instead of waiting for 07:30. In the AWS console, open the
    Lambda named in the `airQualityFunction` output, and test it with the event
-   `{"feed": "air-quality"}`. The log shows the rows fetched and the files
-   uploaded. If it fails with a timeout or a refused connection, data.gov.in may
-   be blocking AWS addresses (open question 1 in the design doc).
+   `{"feed": "air-quality"}`. Or from a terminal:
+
+   ```bash
+   aws lambda invoke --region ap-south-1 \
+     --function-name <airQualityFunction output> \
+     --cli-binary-format raw-in-base64-out \
+     --payload '{"feed": "air-quality"}' out.json
+   cat out.json      # rows fetched and files uploaded
+   ```
+
+   data.gov.in does answer from AWS Mumbai (checked on the first run, 19 December
+   2026). The names SST gave the prod resources on that first deploy are listed in
+   [docs/design/infra.md](docs/design/infra.md#deployed-resources-prod).
 
 Files are at `https://<bucket>.s3.ap-south-1.amazonaws.com/<feed>/latest.csv`
 (and `.parquet`, `.json`), with dated copies under `<feed>/YYYY/MM/DD/`.
@@ -226,6 +254,18 @@ profile and add `--upload`:
 export DATA_BUCKET=<bucket output>
 python -m pipeline publish air-quality --upload
 ```
+
+### Deploy from GitHub Actions
+
+Two workflows can be started by hand from the Actions tab:
+
+- **Deploy**: runs `sst deploy --stage prod` from the branch you pick. Nothing else.
+- **Build and publish the story**: builds the air-quality story from the bucket's
+  newest file and uploads it to
+  `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`.
+
+Invoke the Lambda yourself in between. Both need a one-time AWS and GitHub setup:
+[docs/infra/github-deploy/](docs/infra/github-deploy/README.md).
 
 ## Data stories
 
@@ -239,8 +279,12 @@ python -m stories.air_quality_today --bucket <bucket>   # from the deployed job'
 python -m stories.air_quality_today                     # or after `python -m pipeline publish air-quality`
 ```
 
-It writes `publish-output/stories/air-quality-today/index.html`. See
-[stories/README.md](stories/README.md).
+It writes `publish-output/stories/air-quality-today/index.html`, one self-contained
+page. It shows the data as it was when the script ran; the daily job updates the
+data, not the page, so rebuild it to refresh. To share it, send the file, or upload it
+to the public bucket (the Story workflow does this) and share
+`https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`.
+See [stories/README.md](stories/README.md).
 
 ## Tests
 

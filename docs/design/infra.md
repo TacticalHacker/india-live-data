@@ -1,8 +1,9 @@
 # Infrastructure design (first version)
 
-Status: proposed, 18 December 2026; storage moved from Cloudflare R2 to S3 on
-19 December 2026. Nothing is deployed yet. This is the plan the
-`sst.config.ts` in this repo follows; change both together.
+Status: proposed 18 December 2026; storage moved from Cloudflare R2 to S3 on
+19 December 2026; **first deployed to prod on 19 December 2026** (see "Deployed
+resources"). This is the plan the `sst.config.ts` in this repo follows; change both
+together.
 
 ## In one paragraph
 
@@ -27,6 +28,21 @@ flowchart LR
     LAP["Laptop<br/>python -m pipeline publish"] -. "backfills, debugging" .-> B
 ```
 
+## Data flow in plain words
+
+1. **Fetch (in AWS, Mumbai).** The Lambda asks data.gov.in for the whole feed, page by
+   page, and checks it got all of it (see "First real run").
+2. **Tidy.** DuckDB gives each column a type, turns `NA` into empty, and adds
+   `fetched_at`.
+3. **Store.** Parquet, CSV and a JSON manifest go to the public S3 bucket, twice: a
+   dated copy that is never changed, and `latest.*`, which each run replaces.
+4. **Tell the story (anywhere).** `python -m stories.air_quality_today --bucket <bucket>`
+   downloads `air-quality/latest.parquet` from the public bucket (no AWS login), works
+   out the numbers, and writes one self-contained `index.html`. The page has no live
+   link to S3: it shows what was true when the script last ran. The daily 07:30 run
+   updates the data, not the page; rebuild the page (or run the Story workflow) to
+   refresh it.
+
 ## Decisions
 
 | Question | Choice | Why |
@@ -43,14 +59,46 @@ flowchart LR
 | Public access | **Public read, `prod` stage only** (SST `access: "public"`) | Anyone can download a file by its address (`s3:GetObject`); nobody can list the bucket or change files. Other stages (`sst dev`, personal stages) stay private. |
 | Tags | **Set once on the AWS provider** (`defaultTags` in `sst.config.ts`): `project: india-live`, `org: tactical-hacker` | Every AWS resource that supports tags gets them, with no per-resource code. SST adds `sst:app` and `sst:stage` next to them. See "Tags" below for what isn't covered. |
 | Secret (data.gov.in key) | **SSM Parameter Store SecureString**, standard tier, AWS-managed `aws/ssm` key | Free, encrypted, and created by hand with the AWS CLI, so the value never passes through SST or its state. The Lambda reads it at run time with a role that may read only that one parameter, and keeps it for the life of the container. No customer-managed KMS key (that would cost about $1 a month and add a key policy to look after). |
+| Database | **None: plain files** | The product is files people download. A database (for example Postgres on Render, whose free tier expires after 30 days) would add cost and upkeep without helping anyone download data. |
+| Deploys from GitHub | **Two manual workflows**: Deploy (`sst deploy` only) and Story (build and upload the page) | Kept apart so each run is short and does one thing; the Lambda is invoked by hand between them. The repo is public, so standard GitHub-hosted runner minutes are free. Runners are outside India, which is fine: they never call data.gov.in, only AWS and the public bucket. Setup: `docs/infra/github-deploy/`. |
 | Lambda packaging | **zip, x86_64** | SST builds Python Lambdas from a uv workspace and installs Linux wheels for the Lambda runtime (manylinux_2_28 for Python 3.12) even when deploying from a Mac. DuckDB and boto3 fit well under the 250 MB unzipped limit. If that ever fails, switch to `python: { container: true }` (needs Docker). |
 
 What we didn't pick:
 
 - **Lightsail** (about $5 a month): easy cron and no time limit, but a server that is idle almost all day and needs updates and watching.
-- **GitHub Actions**: free and simple, but its runners are outside India, so data.gov.in won't answer.
+- **GitHub Actions for the fetch**: free and simple, but its runners are outside India, so data.gov.in won't answer. (Actions is fine for deploying and for the story page, which don't call data.gov.in.)
+- **A Postgres database** (for example Render's free tier, which expires after 30 days): see "Database" above.
 - **Supabase or another database**: nobody needs to query live; plain files are cheaper, faster and easier to download.
 - **Cloudflare R2** (the first version of this design): no download fees at all, but it needs a Cloudflare account, an API token for SST and storage keys for the Lambda. At our size S3 costs the same (nothing) with less setup. R2 is the fallback if downloads grow; see Cost.
+
+## Deployed resources (prod)
+
+From Roshan's first `sst deploy --stage prod` on 19 December 2026. SST adds random
+suffixes to names, so they change if the stage is ever removed and recreated;
+`sst deploy` prints the current ones.
+
+| What | Name |
+|---|---|
+| Lambda (the `airQualityFunction` output) | `india-live-data-prod-AirQualityDailyHandlerFunction-bdnezbwm` |
+| S3 bucket (the `bucket` output) | `india-live-data-prod-databucket-bbcczkvh` |
+| API key parameter | `/india-live/prod/data-gov-in-api-key` |
+| Newest air-quality CSV (`publicUrl`) | https://india-live-data-prod-databucket-bbcczkvh.s3.ap-south-1.amazonaws.com/air-quality/latest.csv |
+| Story page (after the Story workflow) | https://india-live-data-prod-databucket-bbcczkvh.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html |
+
+## First real run (19 December 2026)
+
+Roshan invoked the Lambda by hand between 22:04 and 22:27 IST. data.gov.in answered
+from AWS Mumbai, so open question 1 is settled.
+
+But the run published only 149 rows: 22 stations, all in Andhra Pradesh, all
+stamped 21:00, where a full snapshot is about 4,000 rows across most states. The
+job made one request, and the API's own `total` said 149 was everything, so the code
+stopped as written. The most likely cause is that data.gov.in was refreshing the
+feed at that moment (Andhra Pradesh is the first state in alphabetical order). We
+can't prove that, so PR 12 makes the job check instead of trust: each feed can set
+`min_rows` (air quality: 2,000), a short pull is retried up to 3 times a minute
+apart, and if it stays short nothing is uploaded, so `latest.*` keeps the last full
+copy. Each page's count and total now go in the Lambda log.
 
 ## Files in the bucket
 
@@ -60,6 +108,8 @@ air-quality/
   2026/12/18/air-quality-20261218T020000Z.parquet  <- dated copies, never overwritten
   2026/12/18/air-quality-20261218T020000Z.csv
   2026/12/18/air-quality-20261218T020000Z.json
+stories/
+  air-quality-today/index.html  story.md  summary.json   <- the story page (Story workflow)
 ```
 
 Dated copies are uploaded first and `latest.*` last, so `latest` never points at
@@ -165,16 +215,25 @@ prices, not checked against a bill:
   account. Air quality's `latest.csv` is well under 1 MB, so that covers well over
   100,000 downloads a month. After that it's roughly $0.11 per GB from Mumbai.
 
-If downloads ever grow past the free 100 GB, move the files to Cloudflare R2,
-which has no download fees. The upload code already takes an S3-compatible
-endpoint (`S3_ENDPOINT_URL`), so the switch is mostly in `sst.config.ts`.
 - CloudWatch Logs: a few KB a day.
+- GitHub Actions: free, because the repo is public (standard GitHub-hosted runners).
+
+**Why S3 and not R2 (decided 19 December 2026).** All public feeds together are about
+22,000 rows a day, roughly 1 to 2 GB a year of files, so storage costs next to
+nothing on either. The difference is downloads: S3 gives 100 GB a month free, then
+roughly $0.11 per GB from Mumbai; R2 never charges for downloads. At our size both
+cost about $0, and S3 needs no second provider, no API token and no storage keys.
+If downloads ever grow past the free 100 GB, move the files to Cloudflare R2. The
+upload code already takes an S3-compatible endpoint (`S3_ENDPOINT_URL`), so the
+switch is mostly in `sst.config.ts`. All prices here are list-price estimates.
+
+**Later, maybe:** a mirror of the files on Hugging Face Datasets, so people find them
+where they already look for data. Not needed to run anything.
 
 ## Open questions
 
-1. **Does data.gov.in answer from AWS Mumbai?** It blocks non-Indian networks; it
-   may also block cloud IP ranges. Check with one test run right after the first
-   deploy. If it refuses, fall back to Lightsail in Mumbai or a laptop job.
+1. ~~**Does data.gov.in answer from AWS Mumbai?**~~ **Answered 19 December 2026: yes.**
+   The first manual run from the Lambda in Mumbai got a reply (see "First real run").
 2. **Hourly air quality?** The feed changes every hour. Hourly runs cost about the
    same (still free tier). Changing `schedule` to `rate(1 hour)` is enough.
 3. **Custom domain** (for example `data.tacticalhacker...`) instead of the long S3

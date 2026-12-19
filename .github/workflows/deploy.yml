@@ -1,0 +1,89 @@
+# Deploy the prod stage (sst deploy --stage prod). Nothing else: invoke the Lambda
+# yourself afterwards, then run "Build and publish the story".
+#
+# Started by hand only: Actions tab > "Deploy" > Run workflow. "Use workflow from"
+# picks the branch, and that branch's code is what gets deployed to prod. The "prod"
+# environment is where to add protection (a required reviewer, or only main allowed):
+# see docs/infra/github-deploy/README.md.
+#
+# AWS access is short-lived, through GitHub's OIDC: no AWS keys are stored in GitHub.
+# The deploy role is only trusted for this repo's "prod" environment.
+name: Deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # to ask GitHub for the OIDC token AWS trusts
+  contents: read
+
+# One prod deploy at a time; a second run waits for the first instead of cancelling it.
+concurrency:
+  group: prod-deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  AWS_ACCOUNT_ID: "120221317545"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # SST packages the Python Lambda with uv.
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Sign in to AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: india-live-data-deploy-${{ github.run_id }}
+
+      - name: Check the AWS account
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          if [ "$account" != "$AWS_ACCOUNT_ID" ]; then
+            echo "::error::These credentials are for account $account, not $AWS_ACCOUNT_ID. Check the AWS_DEPLOY_ROLE_ARN variable."
+            exit 1
+          fi
+          echo "AWS account $account"
+
+      - name: Install SST
+        run: pnpm install --frozen-lockfile
+
+      - name: Deploy (sst deploy --stage prod)
+        run: pnpm run deploy
+
+      - name: Summary
+        run: |
+          {
+            echo "## Deployed prod"
+            echo
+            echo "From \`$GITHUB_REF_NAME\` (\`${GITHUB_SHA::7}\`)."
+            if [ -f .sst/outputs.json ]; then
+              echo
+              echo '| Output | Value |'
+              echo '|---|---|'
+              jq -r 'to_entries[] | "| \(.key) | \(.value) |"' .sst/outputs.json
+            fi
+            echo
+            echo 'Next: invoke the air-quality Lambda with `{"feed": "air-quality"}`, then run "Build and publish the story".'
+          } >> "$GITHUB_STEP_SUMMARY"
