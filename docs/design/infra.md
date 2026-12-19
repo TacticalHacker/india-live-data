@@ -32,7 +32,7 @@ flowchart LR
 |---|---|---|
 | Server or serverless | **Serverless (Lambda)** | The job runs for about a minute a day and sits idle the rest. Lambda costs nothing at this size and there is no box to patch or watch. |
 | Infra tool | **SST v4** (TypeScript config) | One file describes AWS and Cloudflare together. Roshan already used SST for the DCGAN site. The config is TypeScript, but all pipeline code stays Python, so Nikhil never has to touch it. |
-| Account and stage | **AWS account `385276821628`, stage `prod`** | One account just for this project. `sst.config.ts` refuses to deploy with credentials for any other account (the AWS provider's `allowedAccountIds`, plus an early check with a clear message). `prod` is the only long-lived stage; any other stage is for trying things out and stays private. |
+| Account and stage | **AWS account `120221317545`, stage `prod`** | One account just for this project. `sst.config.ts` refuses to deploy with credentials for any other account (the AWS provider's `allowedAccountIds`, plus an early check with a clear message). `prod` is the only long-lived stage; any other stage is for trying things out and stays private. |
 | Region | **AWS ap-south-1 (Mumbai)** | data.gov.in blocks requests from outside India, so the fetcher has to run on an Indian network. GitHub Actions runners are outside India and can't fetch. |
 | Schedule | **Daily, 07:30 IST** (SST `CronV2` with `timezone: Asia/Kolkata`) | A daily snapshot is enough to start. Air quality changes hourly; moving to hourly is a one-line change (open question below). |
 | Code shape | **Python CLI with a thin Lambda wrapper** | `python -m pipeline publish air-quality` does the work anywhere. `functions/src/ild_functions/daily.py` only reads settings and calls it. Bugs can be reproduced on a laptop. |
@@ -96,7 +96,7 @@ name is often a person's name. GODL also doesn't cover personal information. So:
 | `DatagovApiKey` | SST secret (encrypted in the app's state in our AWS account) | `npx sst secret set DatagovApiKey ... --stage prod` |
 | `R2AccessKeyId`, `R2SecretAccessKey` | SST secrets | an R2 API token with Object Read & Write on this bucket only |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_DEFAULT_ACCOUNT_ID` | the deployer's shell only | used by SST to create the bucket |
-| AWS credentials | the deployer's AWS profile for account `385276821628` | used by SST to deploy; other accounts are refused |
+| AWS credentials | the deployer's AWS profile for account `120221317545` | used by SST to deploy; other accounts are refused |
 
 None of these are ever committed. The Lambda receives the secrets as environment
 variables, which anyone with Lambda console access in the account can read. That's
