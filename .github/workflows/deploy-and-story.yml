@@ -1,0 +1,151 @@
+# Deploy the prod stage, run the air-quality job once, and publish the story page.
+#
+# Started by hand only: Actions tab > "Deploy and publish the story" > Run workflow.
+# "Use workflow from" picks the branch, and that branch's code is what gets deployed
+# to prod. The "prod" environment is where to add protection (a required reviewer,
+# or only main allowed): see README, "Deploy from GitHub Actions".
+#
+# AWS access is short-lived, through GitHub's OIDC: no AWS keys are stored in GitHub.
+# The role is only trusted for this repo's "prod" environment (one-time setup in
+# docs/infra/github-deploy/).
+#
+# Actions runners are outside India. That's fine: only the Lambda (in Mumbai) calls
+# data.gov.in; this workflow only deploys, invokes it and reads the public bucket.
+name: Deploy and publish the story
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # to ask GitHub for the OIDC token AWS trusts
+  contents: read
+
+# One prod deploy at a time; a second run waits for the first instead of cancelling it.
+concurrency:
+  group: prod-deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  AWS_ACCOUNT_ID: "120221317545"
+  FEED: air-quality
+  STORY_KEY: stories/air-quality-today
+
+jobs:
+  deploy-and-publish:
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Sign in to AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: india-live-data-${{ github.run_id }}
+
+      - name: Check the AWS account
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          if [ "$account" != "$AWS_ACCOUNT_ID" ]; then
+            echo "::error::These credentials are for account $account, not $AWS_ACCOUNT_ID. Check the AWS_DEPLOY_ROLE_ARN variable."
+            exit 1
+          fi
+          echo "AWS account $account"
+
+      - name: Install SST
+        run: pnpm install --frozen-lockfile
+
+      - name: Deploy (sst deploy --stage prod)
+        run: pnpm run deploy
+
+      - name: Read the deploy outputs
+        id: outputs
+        run: |
+          if [ ! -f .sst/outputs.json ]; then
+            echo "::error::sst deploy wrote no .sst/outputs.json"
+            exit 1
+          fi
+          bucket=$(jq -r '.bucket // empty' .sst/outputs.json)
+          function=$(jq -r '.airQualityFunction // empty' .sst/outputs.json)
+          if [ -z "$bucket" ] || [ -z "$function" ]; then
+            echo "::error::.sst/outputs.json has no bucket or airQualityFunction output"
+            exit 1
+          fi
+          echo "bucket=$bucket" >> "$GITHUB_OUTPUT"
+          echo "function=$function" >> "$GITHUB_OUTPUT"
+
+      - name: Run the air-quality job once
+        env:
+          FUNCTION: ${{ steps.outputs.outputs.function }}
+          # One attempt only: a CLI retry after a timeout would start the job a second time.
+          AWS_MAX_ATTEMPTS: "1"
+        run: |
+          aws lambda invoke --function-name "$FUNCTION" \
+            --cli-binary-format raw-in-base64-out \
+            --payload "{\"feed\": \"$FEED\"}" \
+            --log-type Tail --cli-read-timeout 400 \
+            --output json response.json > invoke.json
+          echo "--- end of the Lambda log ---"
+          jq -r '.LogResult' invoke.json | base64 -d || true
+          echo "--- result ---"
+          cat response.json; echo
+          if jq -e '.FunctionError' invoke.json > /dev/null; then
+            echo "::error::The air-quality job failed (see the log above). latest.* in the bucket still holds the last full copy."
+            exit 1
+          fi
+
+      - name: Build the story from the bucket
+        env:
+          BUCKET: ${{ steps.outputs.outputs.bucket }}
+        run: |
+          python -m pip install -r requirements.txt
+          python -m stories.air_quality_today --bucket "$BUCKET" --region "$AWS_REGION"
+
+      - name: Publish the story page to the bucket
+        id: publish
+        env:
+          BUCKET: ${{ steps.outputs.outputs.bucket }}
+        run: |
+          out=publish-output/stories/air-quality-today
+          cache="public, max-age=300"
+          aws s3 cp "$out/index.html" "s3://$BUCKET/$STORY_KEY/index.html" \
+            --content-type "text/html; charset=utf-8" --cache-control "$cache"
+          aws s3 cp "$out/story.md" "s3://$BUCKET/$STORY_KEY/story.md" \
+            --content-type "text/markdown; charset=utf-8" --cache-control "$cache"
+          aws s3 cp "$out/summary.json" "s3://$BUCKET/$STORY_KEY/summary.json" \
+            --content-type "application/json; charset=utf-8" --cache-control "$cache"
+          echo "url=https://$BUCKET.s3.$AWS_REGION.amazonaws.com/$STORY_KEY/index.html" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        env:
+          URL: ${{ steps.publish.outputs.url }}
+        run: |
+          {
+            echo "## Air quality story published"
+            echo
+            echo "Page: $URL"
+            echo
+            echo "Deployed from \`$GITHUB_REF_NAME\` (\`${GITHUB_SHA::7}\`)."
+            echo
+            echo '### Checks on this snapshot'
+            jq -r '.checks[] | "- " + .' publish-output/stories/air-quality-today/summary.json
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Story page: $URL"
