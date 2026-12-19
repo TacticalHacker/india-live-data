@@ -18,7 +18,7 @@
  */
 
 // The india-live-data AWS account. Not a secret: an account id alone gives no access.
-const AWS_ACCOUNT_ID = "385276821628";
+const AWS_ACCOUNT_ID = "120221317545";
 // The one long-lived stage. Other stages (`sst dev`, personal stages) are for trying
 // things out and stay private.
 const PROD_STAGE = "prod";

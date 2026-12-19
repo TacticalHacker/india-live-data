@@ -150,14 +150,14 @@ The daily job runs in AWS Lambda in Mumbai and publishes to Cloudflare R2. The
 design and the reasons are in [docs/design/infra.md](docs/design/infra.md); the
 setup is in `sst.config.ts`. Deploying is a manual step: nothing deploys on push.
 
-There is one stage, `prod`, in AWS account `385276821628`. Every command below
+There is one stage, `prod`, in AWS account `120221317545`. Every command below
 passes `--stage prod`.
 
 You need, on the machine you deploy from:
 
 - Node.js 20 or newer and pnpm (or npm)
 - [uv](https://docs.astral.sh/uv/), which SST uses to package the Python Lambda
-- An AWS profile for the india-live-data AWS account, `385276821628`, that can deploy
+- An AWS profile for the india-live-data AWS account, `120221317545`, that can deploy
   to ap-south-1. `sst deploy` and `sst diff` stop before creating any of the app's
   resources if your credentials are for another account. `sst secret set` has no
   such check, so run `aws sts get-caller-identity` first and confirm the account.
@@ -169,7 +169,7 @@ You need, on the machine you deploy from:
    ```bash
    export CLOUDFLARE_API_TOKEN=...          # never commit this
    export CLOUDFLARE_DEFAULT_ACCOUNT_ID=... # Cloudflare dashboard, right-hand side
-   export AWS_PROFILE=...                   # profile for account 385276821628
+   export AWS_PROFILE=...                   # profile for account 120221317545
    ```
 
 2. Install SST and lock the Python workspace (commit `uv.lock` and the lockfile):
