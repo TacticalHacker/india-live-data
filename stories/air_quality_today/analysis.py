@@ -104,6 +104,8 @@ class Story:
     states_table: list[dict[str, Any]] = field(default_factory=list)
     prominent: list[dict[str, Any]] = field(default_factory=list)
     pollutant_coverage: list[dict[str, Any]] = field(default_factory=list)
+    # Every station, worst first, then those without an AQI; each with its own readings.
+    all_stations: list[dict[str, Any]] = field(default_factory=list)
     checks: list[str] = field(default_factory=list)
     # True when the file covers far fewer stations or states than a full snapshot.
     partial: bool = False
@@ -251,6 +253,15 @@ def analyse(path: Path, *, source: str | None = None, top: int = 10) -> Story:
         cleanest = _records(con, f"SELECT {station_cols} FROM stations WHERE aqi IS NOT NULL "
                                  f"ORDER BY aqi, station LIMIT ?", [min(top, 5)])
 
+        everyone = _records(con, f"SELECT {station_cols} FROM stations "
+                                 "ORDER BY aqi DESC NULLS LAST, station")
+        readings: dict[str, list[dict[str, Any]]] = {}
+        for rec in _records(con, "SELECT station, pollutant, value FROM readings "
+                                 "WHERE value IS NOT NULL ORDER BY station, value DESC, pollutant"):
+            readings.setdefault(rec.pop("station"), []).append(rec)
+        for rec in everyone:
+            rec["readings"] = readings.get(rec["station"], [])
+
         # A city's number is the median of its stations, so one bad junction doesn't
         # stand for the whole city, and big cities with many stations aren't favoured.
         # Group by state too: some city names (Aurangabad, for one) exist in two states.
@@ -311,6 +322,7 @@ def analyse(path: Path, *, source: str | None = None, top: int = 10) -> Story:
                      bands=bands, worst_stations=worst, cleanest_stations=cleanest,
                      worst_cities=worst_cities, cleanest_cities=cleanest_cities,
                      states_table=states_table, prominent=prominent,
-                     pollutant_coverage=coverage, checks=checks, partial=partial)
+                     pollutant_coverage=coverage, all_stations=everyone, checks=checks,
+                     partial=partial)
     finally:
         con.close()

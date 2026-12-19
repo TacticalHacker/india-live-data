@@ -1,0 +1,98 @@
+# Build the "Air quality today" story from the newest file in the public bucket and
+# upload the page next to it. No deploy, no Lambda run: invoke the Lambda yourself
+# first if you want fresh data.
+#
+# Started by hand only: Actions tab > "Build and publish the story" > Run workflow
+# ("Use workflow from" picks the branch whose story code is used).
+#
+# Reading the data needs no AWS access (the bucket's files are public). Uploading
+# the page uses a short-lived OIDC role that can only write under stories/ in the
+# bucket, trusted only for this repo's "story" environment.
+name: Build and publish the story
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # to ask GitHub for the OIDC token AWS trusts
+  contents: read
+
+concurrency:
+  group: story
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  AWS_ACCOUNT_ID: "120221317545"
+  STORY_KEY: stories/air-quality-today
+  OUT: publish-output/stories/air-quality-today
+
+jobs:
+  story:
+    runs-on: ubuntu-latest
+    environment: story
+    timeout-minutes: 15
+    env:
+      BUCKET: ${{ vars.DATA_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Check settings
+        run: |
+          if [ -z "$BUCKET" ]; then
+            echo "::error::Set the DATA_BUCKET variable on the story environment (the bucket output of sst deploy)."
+            exit 1
+          fi
+
+      - name: Build the story from the bucket
+        run: |
+          python -m pip install -r requirements.txt
+          python -m stories.air_quality_today --bucket "$BUCKET" --region "$AWS_REGION"
+
+      - name: Sign in to AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_STORY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: india-live-data-story-${{ github.run_id }}
+
+      - name: Check the AWS account
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          if [ "$account" != "$AWS_ACCOUNT_ID" ]; then
+            echo "::error::These credentials are for account $account, not $AWS_ACCOUNT_ID. Check the AWS_STORY_ROLE_ARN variable."
+            exit 1
+          fi
+
+      - name: Upload the page
+        id: publish
+        run: |
+          cache="public, max-age=300"
+          aws s3 cp "$OUT/index.html" "s3://$BUCKET/$STORY_KEY/index.html" \
+            --content-type "text/html; charset=utf-8" --cache-control "$cache"
+          aws s3 cp "$OUT/story.md" "s3://$BUCKET/$STORY_KEY/story.md" \
+            --content-type "text/markdown; charset=utf-8" --cache-control "$cache"
+          aws s3 cp "$OUT/summary.json" "s3://$BUCKET/$STORY_KEY/summary.json" \
+            --content-type "application/json; charset=utf-8" --cache-control "$cache"
+          echo "url=https://$BUCKET.s3.$AWS_REGION.amazonaws.com/$STORY_KEY/index.html" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        env:
+          URL: ${{ steps.publish.outputs.url }}
+        run: |
+          {
+            echo "## Air quality story published"
+            echo
+            echo "Page: $URL"
+            echo
+            jq -r '"Stations with an AQI: \(.stations_with_aqi) of \(.stations), in \(.states) states. Newest reading: \(.newest_update)."' "$OUT/summary.json"
+            echo
+            echo '### Checks on this snapshot'
+            jq -r 'if (.checks | length) == 0 then "- Nothing unusual found." else .checks[] | "- " + . end' "$OUT/summary.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Story page: $URL"

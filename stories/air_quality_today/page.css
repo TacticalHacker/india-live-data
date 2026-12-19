@@ -1,0 +1,205 @@
+/* Styles for the "Air quality today" page. page.py puts this file inside the page.
+
+   Colour means one thing here: the CPCB band. The six band colours were checked for
+   colour-blind readers and contrast in both modes, and a band's name is always written
+   next to its colour. Everything else is ink on a quiet background. */
+
+@property --tone { syntax: "<color>"; inherits: true; initial-value: #7c8b95; }
+
+:root {
+  color-scheme: light dark;
+  --page: #eef2f4; --surface: #ffffff; --ink: #14202a; --ink2: #51616c; --line: #d3dce1;
+  --focus: #14202a; --base: #ffffff; --wash: 24%; --speck: 78%;
+  --good: #1b8fa6; --satisfactory: #389a42; --moderate: #e0a500;
+  --poor: #e2631f; --very-poor: #b5172f; --severe: #7a3a9a; --none: #7c8b95;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0c1216; --surface: #131c22; --ink: #e8eef1; --ink2: #9db0bb; --line: #27353e;
+    --focus: #e8eef1; --base: #12100f; --wash: 27%; --speck: 88%;
+    --good: #30acc8; --satisfactory: #1f7e3b; --moderate: #be9826;
+    --poor: #b75604; --very-poor: #c8246d; --severe: #b17cd4; --none: #8496a1;
+  }
+}
+[data-band="Good"] { --band: var(--good); }
+[data-band="Satisfactory"] { --band: var(--satisfactory); }
+[data-band="Moderate"] { --band: var(--moderate); }
+[data-band="Poor"] { --band: var(--poor); }
+[data-band="Very Poor"] { --band: var(--very-poor); }
+[data-band="Severe"] { --band: var(--severe); }
+[data-band=""] { --band: var(--none); }
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 1rem/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+::selection { background: var(--ink); color: var(--page); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+main { max-width: 1160px; margin: 0 auto; padding: 56px 28px 72px; }
+h1 {
+  font-size: 2.9rem; line-height: 1.06; letter-spacing: -.032em; font-weight: 700;
+  margin: 0 0 16px; text-wrap: balance;
+}
+h2 { font-size: 1.45rem; line-height: 1.2; letter-spacing: -.018em; margin: 64px 0 6px; text-wrap: balance; }
+p { max-width: 68ch; margin: 0 0 12px; text-wrap: pretty; }
+.muted, .lede { color: var(--ink2); }
+.lede { margin-bottom: 18px; }
+.points { list-style: none; padding: 0; margin: 26px 0 0; max-width: 62ch; }
+.points li { margin: 0 0 12px; }
+.points li:first-child { font-size: 1.22rem; line-height: 1.45; margin-bottom: 18px; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+[hidden] { display: none !important; }
+html:not(.js) .js-only { display: none; }
+
+/* Two columns: the story on the left, the window of air staying in view on the right. */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 368px; column-gap: 56px; align-items: start; }
+.intro { grid-column: 1; }
+.rest { grid-column: 1; }
+.window { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 24px; }
+
+/* The window of air: one speck for each AQI point at the chosen station. */
+.window {
+  --tone: var(--band);
+  display: flex; flex-direction: column; overflow: hidden auto; border-radius: 18px;
+  max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px);
+  background: color-mix(in oklab, var(--tone) var(--wash), var(--base));
+  transition: --tone .45s cubic-bezier(.2, .8, .2, 1);
+}
+.window > * { flex: none; }
+.window header { padding: 22px 24px 0; }
+.window h2 { margin: 0 0 2px; font-size: 1.16rem; line-height: 1.28; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.window header p { margin: 0; font-size: .92rem; color: color-mix(in oklab, var(--ink) 78%, var(--tone)); }
+.window > .air { flex: 1 1 290px; }
+.air { position: relative; min-height: 130px; display: flex; align-items: flex-end; padding: 16px 24px 8px; }
+.air canvas { position: absolute; inset: 0; width: 100%; height: 100%; color: color-mix(in oklab, var(--tone) var(--speck), var(--ink)); mask-image: linear-gradient(transparent, #000 22px calc(100% - 22px), transparent); }
+.air > :not(canvas) { position: relative; }
+.aqi { font-size: 6rem; line-height: .86; font-weight: 700; letter-spacing: -.04em; }
+.aqi.none { font-size: 3rem; line-height: 1; }
+.verdict { padding: 4px 24px 16px; }
+.aqi-band { font-size: 1.16rem; font-weight: 650; }
+.window .meaning { margin: 2px 0 0; font-size: .92rem; line-height: 1.4; }
+.mix { background: var(--surface); margin: 0 6px 6px; border-radius: 13px; padding: 14px 18px 14px; }
+.mix h3 { font-size: .92rem; margin: 0 0 8px; font-weight: 650; }
+.mix table { font-size: .9rem; }
+.mix td, .mix th { padding: 3px 0; border: 0; }
+.mix th { color: var(--ink2); font-weight: 450; width: 4.2em; }
+.mix tr.main th { color: var(--ink); font-weight: 650; }
+.mix tr.main .num { font-weight: 650; }
+.mix .num { width: 3.6em; padding-right: 14px; }
+.mix .bar-cell { width: auto; }
+.mix-note { font-size: .82rem; line-height: 1.4; color: var(--ink2); margin: 8px 0 0; }
+.back { display: none; }
+
+/* Band key, which is also the band filter. */
+.key { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 13px 4px 11px;
+  background: none; border: 1px solid var(--line); border-radius: 999px; font-size: .92rem;
+  transition: background-color .15s, border-color .15s;
+}
+.chip b { font-weight: 650; font-variant-numeric: tabular-nums; }
+.chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--page); }
+.chip:disabled { color: var(--ink2); cursor: default; border-color: transparent; padding-inline: 4px; }
+.dot { width: 11px; height: 11px; border-radius: 50%; background: var(--band); flex: none; }
+[data-band=""] > .dot { background: none; border: 2px solid var(--band); }
+@media (hover: hover) {
+  .chip:not(:disabled):not([aria-pressed="true"]):hover { border-color: var(--ink2); background: var(--surface); }
+}
+
+/* The scale: every station where it falls from 0 to 500. */
+.scale { position: relative; margin: 8px 0 26px; touch-action: pan-y; }
+.scale svg { display: block; width: 100%; height: 150px; overflow: visible; cursor: pointer; border-radius: 6px; }
+.scale .zone { fill: var(--band); }
+.scale .tick { fill: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.scale circle { fill: var(--band); stroke: var(--page); stroke-width: 1.5px; transition: opacity .18s; }
+.scale circle.off { opacity: .13; }
+.scale circle.on { stroke: var(--ink); stroke-width: 2.5px; }
+.tip {
+  position: absolute; z-index: 3; pointer-events: none; width: max-content; max-width: min(250px, 80vw);
+  background: var(--ink); color: var(--page); border-radius: 9px; padding: 8px 12px;
+  font-size: .86rem; line-height: 1.35; box-shadow: 0 8px 22px -8px rgb(0 0 0 / .4);
+}
+.tip strong { display: block; font-size: 1rem; }
+
+/* Find a station. */
+.find { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 6px; }
+.find input, .find select {
+  height: 42px; padding: 0 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+}
+.find input { flex: 1 1 220px; min-width: 0; caret-color: var(--ink); }
+.find select { max-width: 100%; }
+.find input::placeholder { color: var(--ink2); opacity: 1; }
+.count { font-size: .9rem; color: var(--ink2); margin: 10px 0 4px; }
+.plain {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-height: 42px;
+  padding: 0 16px; margin-top: 14px; font-weight: 600; font-size: .95rem;
+}
+.empty { padding: 22px 0 8px; }
+
+/* Tables. Each one is also its chart: the bar sits in the AQI cell. */
+.scroll { overflow-x: auto; }
+.scroll:has(#stations) { margin-inline: -10px; }
+#stations tr > :first-child { padding-left: 10px; }
+#stations tr > :last-child { padding-right: 10px; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+th, td { text-align: left; padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th:last-child, td:last-child { padding-right: 0; }
+thead th { color: var(--ink2); font-weight: 550; font-size: .86rem; white-space: nowrap; padding-block: 8px; }
+tbody th { font-weight: 550; overflow-wrap: break-word; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.where { display: block; color: var(--ink2); font-weight: 400; font-size: .87rem; }
+.band-cell { white-space: nowrap; }
+.band-cell .dot { display: inline-block; margin-right: 8px; }
+.bar-cell { width: 30%; min-width: 92px; }
+#stations .bar-cell { width: 128px; }
+.rank tbody th { width: 30%; }
+.bar { display: block; height: 10px; border-radius: 0 4px 4px 0; background: var(--band, var(--ink2)); min-width: 2px; transform-origin: left; }
+.sort { background: none; border: 0; padding: 4px 0; font-weight: inherit; display: inline-flex; gap: 5px; align-items: center; }
+.sort svg { width: 9px; height: 9px; opacity: 0; transition: transform .15s; }
+[aria-sort] .sort { color: var(--ink); }
+[aria-sort] .sort svg { opacity: 1; }
+[aria-sort="ascending"] .sort svg { transform: rotate(180deg); }
+.pick { background: none; border: 0; padding: 0; text-align: left; font-weight: inherit; }
+html:not(.js) .pick { pointer-events: none; }
+.js #stations tbody tr { cursor: pointer; }
+#stations tr.on th, #stations tr.on td { background: var(--surface); }
+#stations tr.on .pick { font-weight: 700; }
+@media (hover: hover) {
+  .js #stations tbody tr:hover .pick { text-decoration: underline; text-underline-offset: 3px; }
+}
+
+details { margin-top: 14px; }
+summary { cursor: pointer; width: fit-content; font-weight: 550; text-underline-offset: 3px; }
+summary:hover { text-decoration: underline; }
+.notes { margin-top: 64px; border-top: 1px solid var(--line); }
+.notes h2 { margin-top: 36px; font-size: 1.16rem; }
+.notes ul { padding-left: 20px; max-width: 68ch; }
+footer { margin-top: 40px; font-size: .86rem; color: var(--ink2); overflow-wrap: anywhere; }
+
+@media (max-width: 1020px) { .layout { grid-template-columns: minmax(0, 1fr) 330px; column-gap: 36px; } h1 { font-size: 2.4rem; } }
+@media (max-width: 860px) {
+  main { padding: 32px 18px 56px; }
+  .layout { display: block; }
+  .window { position: relative; top: auto; max-height: none; margin-top: 30px; scroll-margin-top: 12px; }
+  .air { min-height: 250px; }
+  .back.ready { display: block; margin: 0 6px 6px; border: 0; }
+  h1 { font-size: 2.1rem; }
+  h2 { margin-top: 48px; }
+  .window h2 { margin-top: 0; }
+}
+@media (max-width: 560px) {
+  .wide { display: none; }
+  .bar-cell { width: 20%; min-width: 44px; }
+  th, td { padding-right: 9px; }
+  .rank { font-size: .9rem; }
+  .chip { padding: 4px 11px 4px 9px; }
+}
+@media (prefers-reduced-motion: reduce) { *, .window { transition: none !important; } }
+@media print { .window { position: static; max-height: none; } .js-only { display: none; } }
+
+/* Shown when the file covers far fewer stations or states than a full snapshot. */
+.warn { border: 1px solid #f0b400; background: rgba(240, 180, 0, .12); border-radius: 10px;
+  padding: 12px 14px; }
