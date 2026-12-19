@@ -1,11 +1,22 @@
-# Deploy from GitHub Actions: one-time AWS setup
+# GitHub Actions: one-time AWS and GitHub setup
 
-The workflow `.github/workflows/deploy-and-story.yml` deploys the prod stage, runs the
-air-quality job once and uploads the story page to the bucket. It signs in to AWS with
-GitHub's OIDC: GitHub hands the run a short-lived token, AWS swaps it for temporary
-credentials of one IAM role. No AWS keys are stored in GitHub.
+There are two workflows, both started by hand from the Actions tab:
 
-Do these steps once, as an admin of AWS account `120221317545`, then once in GitHub.
+| Workflow | File | What it does | GitHub environment | AWS role |
+|---|---|---|---|---|
+| **Deploy** | `.github/workflows/deploy.yml` | `sst deploy --stage prod`, nothing else | `prod` | `india-live-data-github-deploy` |
+| **Build and publish the story** | `.github/workflows/story.yml` | reads `air-quality/latest.parquet` from the public bucket, builds the story, uploads `index.html`, `story.md` and `summary.json` to `stories/air-quality-today/` | `story` | `india-live-data-github-story` |
+
+Neither runs the Lambda: you invoke it yourself in between (AWS console, test event
+`{"feed": "air-quality"}`).
+
+Both sign in to AWS with GitHub's OIDC: GitHub hands the run a short-lived token, and
+AWS swaps it for temporary credentials of one IAM role. No AWS keys are stored in
+GitHub. Each role trusts only one environment of **TacticalHacker/india-live-data**,
+so forks, other repos and the other workflow can't use it.
+
+Do steps 1 and 2 once, as an admin of AWS account `120221317545`, then step 3 in
+GitHub. Run the commands from the repo root.
 
 ## 1. AWS: let the account trust GitHub's tokens
 
@@ -19,58 +30,67 @@ aws iam create-open-id-connect-provider \
   --tags Key=project,Value=india-live Key=org,Value=tactical-hacker
 ```
 
-## 2. AWS: the deploy role
+## 2. AWS: the two roles
 
-[`trust-policy.json`](trust-policy.json) lets only runs of **TacticalHacker/india-live-data**
-that use the **prod** environment take this role. Forks, other repos and other
-environments can't.
-
-[`permissions-policy.json`](permissions-policy.json) gives the role what `sst deploy`
-needs for this app and nothing account-wide: SST's own state and asset buckets and its
-`/sst/` parameters, and resources whose names start with `india-live-data-prod-` (the
-data bucket, where the story page also goes, the Lambda, its log group and its role).
-It can't read the data.gov.in key in Parameter Store; only the Lambda can.
-
-From the repo root:
+**Deploy role.** [`deploy-permissions-policy.json`](deploy-permissions-policy.json)
+gives what `sst deploy` needs for this app and nothing account-wide: SST's own state
+and asset buckets and its `/sst/` parameters, and resources whose names start with
+`india-live-data-prod-` (the data bucket, the Lambda, its log group and its role, plus
+the schedule). It can't read the data.gov.in key in Parameter Store; only the Lambda can.
 
 ```bash
 aws iam create-role --role-name india-live-data-github-deploy \
-  --assume-role-policy-document file://docs/infra/github-deploy/trust-policy.json \
-  --max-session-duration 3600 \
+  --assume-role-policy-document file://docs/infra/github-deploy/deploy-trust-policy.json \
   --tags Key=project,Value=india-live Key=org,Value=tactical-hacker
-
 aws iam put-role-policy --role-name india-live-data-github-deploy \
   --policy-name sst-deploy-india-live-data-prod \
-  --policy-document file://docs/infra/github-deploy/permissions-policy.json
+  --policy-document file://docs/infra/github-deploy/deploy-permissions-policy.json
 ```
 
-The role's ARN is `arn:aws:iam::120221317545:role/india-live-data-github-deploy`.
+**Story role.** [`story-permissions-policy.json`](story-permissions-policy.json) allows
+one thing: writing files under `stories/` in the data bucket. Reading the data needs no
+permission, because the bucket's files are public.
 
-If a run stops with `AccessDenied` on some action, add that one action (or resource)
-to `permissions-policy.json`, run the `put-role-policy` command again, and commit the
-change. SST may need an extra action on a first deploy that we couldn't test here.
+```bash
+aws iam create-role --role-name india-live-data-github-story \
+  --assume-role-policy-document file://docs/infra/github-deploy/story-trust-policy.json \
+  --tags Key=project,Value=india-live Key=org,Value=tactical-hacker
+aws iam put-role-policy --role-name india-live-data-github-story \
+  --policy-name write-story-pages \
+  --policy-document file://docs/infra/github-deploy/story-permissions-policy.json
+```
 
-## 3. GitHub: the prod environment
+If a deploy stops with `AccessDenied` on some action, add that one action (or
+resource) to `deploy-permissions-policy.json`, run its `put-role-policy` command
+again, and commit the change. SST may need an extra action on a first deploy that we
+couldn't test here.
 
-In the repo: **Settings > Environments > New environment**, name it `prod`.
+## 3. GitHub: two environments
 
-- Add an **environment variable** `AWS_DEPLOY_ROLE_ARN` with the ARN above. It's not a
-  secret (an ARN gives no access by itself), so a variable is fine.
-- Optional but worth it, because any branch you pick deploys to prod:
-  - **Required reviewers**: add yourself, so every run waits for your click.
-  - **Deployment branches and tags**: limit to `main` if you only want main deployed.
-    (Then the branch picker only works for main.)
+In the repo: **Settings > Environments > New environment**.
 
-## Run it
+- **`prod`**: add the environment variable `AWS_DEPLOY_ROLE_ARN` =
+  `arn:aws:iam::120221317545:role/india-live-data-github-deploy`.
+  Worth adding, because any branch you pick deploys to prod:
+  - **Required reviewers**: add yourself, so every deploy waits for your click.
+  - **Deployment branches and tags**: limit to `main` if you only want main deployed
+    (then the branch picker only works for main).
+- **`story`**: add two environment variables:
+  - `AWS_STORY_ROLE_ARN` = `arn:aws:iam::120221317545:role/india-live-data-github-story`
+  - `DATA_BUCKET` = the `bucket` output of `sst deploy` (today
+    `india-live-data-prod-databucket-bbcczkvh`)
 
-Actions tab > **Deploy and publish the story** > **Run workflow** > pick the branch
-under "Use workflow from" > **Run workflow**. It:
+ARNs and bucket names give no access by themselves, so variables are fine; no secrets
+are needed.
 
-1. checks the credentials are for account `120221317545`
-2. runs `sst deploy --stage prod`
-3. invokes the air-quality Lambda once and prints the end of its log
-4. builds the story from the bucket's `air-quality/latest.parquet`
-5. uploads `index.html`, `story.md` and `summary.json` to `stories/air-quality-today/`
-   in the bucket, and puts the page's address in the run summary
+## Run them
 
-Two runs never overlap: a second one waits for the first.
+1. Actions > **Deploy** > Run workflow > pick the branch. The run summary lists SST's
+   outputs (bucket, Lambda name).
+2. Invoke the air-quality Lambda yourself with `{"feed": "air-quality"}`.
+3. Actions > **Build and publish the story** > Run workflow. The run summary shows the
+   page address,
+   `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`,
+   and the page's data checks (for example a "Partial data" warning).
+
+Each workflow runs one at a time: a second run waits for the first.

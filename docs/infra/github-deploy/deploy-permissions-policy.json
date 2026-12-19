@@ -32,7 +32,7 @@
       "Resource": "arn:aws:ssm:*:120221317545:parameter/sst/*"
     },
     {
-      "Sid": "AppDataBucketIncludingStoryUpload",
+      "Sid": "AppDataBucket",
       "Effect": "Allow",
       "Action": "s3:*",
       "Resource": [

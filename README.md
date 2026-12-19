@@ -229,11 +229,14 @@ python -m pipeline publish air-quality --upload
 
 ### Deploy from GitHub Actions
 
-You can also deploy by hand from GitHub: Actions tab > **Deploy and publish the
-story** > **Run workflow**, picking the branch. It deploys prod, runs the air-quality
-job once, builds the story and uploads it to
-`https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`.
-It needs a one-time AWS role and a `prod` environment in GitHub:
+Two workflows can be started by hand from the Actions tab:
+
+- **Deploy**: runs `sst deploy --stage prod` from the branch you pick. Nothing else.
+- **Build and publish the story**: builds the air-quality story from the bucket's
+  newest file and uploads it to
+  `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`.
+
+Invoke the Lambda yourself in between. Both need a one-time AWS and GitHub setup:
 [docs/infra/github-deploy/](docs/infra/github-deploy/README.md).
 
 ## Data stories
