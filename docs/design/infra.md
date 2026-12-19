@@ -18,7 +18,7 @@ flowchart LR
     subgraph AWS["AWS ap-south-1 (Mumbai)"]
         L["Lambda, Python 3.12<br/>functions/.../daily.py"] --> P["pipeline.publish<br/>(same code as the CLI)"]
         P --> D["DuckDB in /tmp<br/>types, NULLs, fetched_at"]
-        SEC["SST secret<br/>data.gov.in API key"] -.-> L
+        SEC["SSM Parameter Store<br/>SecureString: data.gov.in key"] -. "read at run time" .-> L
         D --> F["Parquet + CSV + manifest"]
         F -- "Lambda's IAM role" --> B["S3 bucket<br/>dated copies + latest.*"]
     end
@@ -41,6 +41,8 @@ flowchart LR
 | Output format | **Parquet + CSV + JSON manifest** | Parquet for data tools, CSV (with a UTF-8 BOM) for Excel, manifest for row counts, column types and the credit line. |
 | Storage | **S3 in ap-south-1** | Everything stays in one AWS account: the Lambda writes with its own IAM role (SST `link`), so there are no storage keys and no second provider. Downloads cost nothing until AWS's free 100 GB a month of data out is used up (see Cost). The bucket is created from `sst.config.ts`. |
 | Public access | **Public read, `prod` stage only** (SST `access: "public"`) | Anyone can download a file by its address (`s3:GetObject`); nobody can list the bucket or change files. Other stages (`sst dev`, personal stages) stay private. |
+| Tags | **Set once on the AWS provider** (`defaultTags` in `sst.config.ts`): `project: india-live`, `org: tactical-hacker` | Every AWS resource that supports tags gets them, with no per-resource code. SST adds `sst:app` and `sst:stage` next to them. See "Tags" below for what isn't covered. |
+| Secret (data.gov.in key) | **SSM Parameter Store SecureString**, standard tier, AWS-managed `aws/ssm` key | Free, encrypted, and created by hand with the AWS CLI, so the value never passes through SST or its state. The Lambda reads it at run time with a role that may read only that one parameter, and keeps it for the life of the container. No customer-managed KMS key (that would cost about $1 a month and add a key policy to look after). |
 | Lambda packaging | **zip, x86_64** | SST builds Python Lambdas from a uv workspace and installs Linux wheels for the Lambda runtime (manylinux_2_28 for Python 3.12) even when deploying from a Mac. DuckDB and boto3 fit well under the 250 MB unzipped limit. If that ever fails, switch to `python: { container: true }` (needs Docker). |
 
 What we didn't pick:
@@ -94,13 +96,48 @@ name is often a person's name. GODL also doesn't cover personal information. So:
 
 | Secret | Where it lives | How it's set |
 |---|---|---|
-| `DatagovApiKey` | SST secret (encrypted in the app's state in our AWS account) | `npx sst secret set DatagovApiKey ... --stage prod` |
+| data.gov.in API key | SSM Parameter Store, `/india-live/<stage>/data-gov-in-api-key` (prod: `/india-live/prod/data-gov-in-api-key`), SecureString, standard tier, encrypted with the AWS-managed `aws/ssm` key | `aws ssm put-parameter` (README step 3), tagged like everything else |
 | AWS credentials | the deployer's AWS profile for account `120221317545` | used by SST to deploy; other accounts are refused |
 
-Neither is ever committed. There are no storage keys: the Lambda writes to S3 with
-its own IAM role, which SST's `link` limits to this bucket. The Lambda receives the
-API key as an environment variable, which anyone with Lambda console access in the
-account can read. That's acceptable for two people; see the open questions.
+Neither is ever committed, and the API key never appears in SST's state, the
+Lambda's environment variables or the console: the Lambda gets only the
+parameter's name (`DATAGOV_API_KEY_PARAM`) and calls `ssm:GetParameter` with
+decryption at run time. Its IAM policy allows that one parameter ARN and nothing
+else in Parameter Store. The AWS-managed `aws/ssm` key lets any role in the account
+that may read the parameter decrypt it through SSM, so no KMS permission is needed.
+The key is cached in memory per Lambda container, so a warm run doesn't read it
+again; a changed key is picked up on the next cold start.
+
+There are no storage keys either: the Lambda writes to S3 with its own IAM role,
+which SST's `link` limits to this bucket.
+
+## Tags
+
+Every AWS resource the app creates should carry `project: india-live` and
+`org: tactical-hacker`. They are defined once, in `TAGS` at the top of
+`sst.config.ts`, and passed to the AWS provider as `defaultTags`, so new resources
+get them without any extra code. SST merges in its own `sst:app` and `sst:stage`.
+
+Tagged: the S3 bucket, the Lambda function, its IAM roles, its CloudWatch log
+group, and the EventBridge Scheduler schedule group.
+
+Not tagged, and why:
+
+- **EventBridge Scheduler schedules** can't hold tags at all. Ours sit in a schedule
+  group of our own (`Schedules`), which is tagged, instead of AWS's `default` group.
+- **Parts of resources that aren't resources in their own right**: the bucket policy,
+  public access block and CORS settings, IAM inline policies, and the files in the
+  bucket (S3 object tags are separate and not needed here).
+- **The Parameter Store parameter** isn't created by SST, so README step 3 tags it
+  in the `put-parameter` command.
+- **SST's own bootstrap resources**: the state bucket and asset bucket, and the
+  `/sst/...` parameters SST keeps in Parameter Store. SST creates these once per
+  account and region before our config runs, so `defaultTags` doesn't reach them.
+  They can be tagged by hand once if needed.
+
+SST v3 and later don't use CloudFormation: SST drives Pulumi, which calls the AWS
+APIs directly, so there are no CloudFormation stacks. What was deployed is recorded
+in SST's state, a file in that state bucket in our account.
 
 ## Backfills and big jobs
 
@@ -142,8 +179,6 @@ endpoint (`S3_ENDPOINT_URL`), so the switch is mostly in `sst.config.ts`.
    same (still free tier). Changing `schedule` to `rate(1 hour)` is enough.
 3. **Custom domain** (for example `data.tacticalhacker...`) instead of the long S3
    address. Needs CloudFront (or Cloudflare in front) and a domain we own.
-4. **Secrets in env vars or SST links?** SST links keep secrets encrypted in the
-   function bundle but need the `sst-sdk` Python package (installed from git).
-5. **Alerts**: a failed run today only shows in CloudWatch. An alarm on Lambda
+4. **Alerts**: a failed run today only shows in CloudWatch. An alarm on Lambda
    errors to email would tell us when a feed breaks.
-6. **Which feed next?** Mandi prices (about 18,000 rows, daily) is the obvious second.
+5. **Which feed next?** Mandi prices (about 18,000 rows, daily) is the obvious second.

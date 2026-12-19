@@ -189,3 +189,62 @@ def test_lambda_handler_rejects_unknown_feed(monkeypatch):
     monkeypatch.setenv("DATAGOV_API_KEY", KEY)
     with pytest.raises(ValueError, match="Unknown feed"):
         daily.handler({"feed": "nope"}, None)
+
+
+# --- the data.gov.in key from Parameter Store ----------------------------------------
+
+class FakeSSM:
+    def __init__(self, value="ssm-key-456", fail=False):
+        self.value, self.fail, self.calls = value, fail, []
+
+    def get_parameter(self, Name, WithDecryption):
+        self.calls.append((Name, WithDecryption))
+        if self.fail:
+            raise PermissionError("AccessDenied")
+        return {"Parameter": {"Name": Name, "Value": self.value}}
+
+
+def _daily():
+    sys.path.insert(0, str(ROOT / "functions" / "src"))
+    try:
+        from ild_functions import daily
+    finally:
+        sys.path.pop(0)
+    daily._cached_key.clear()
+    return daily
+
+
+def test_api_key_is_read_decrypted_from_parameter_store_once():
+    daily = _daily()
+    ssm = FakeSSM()
+    env = {"DATAGOV_API_KEY_PARAM": "/india-live/prod/data-gov-in-api-key"}
+    assert daily.get_api_key(env, ssm_client=ssm) == "ssm-key-456"
+    assert daily.get_api_key(env, ssm_client=ssm) == "ssm-key-456"
+    assert ssm.calls == [("/india-live/prod/data-gov-in-api-key", True)]   # cached
+
+
+def test_api_key_env_var_wins_for_local_runs():
+    daily = _daily()
+    ssm = FakeSSM()
+    env = {"DATAGOV_API_KEY": "local-key", "DATAGOV_API_KEY_PARAM": "/x"}
+    assert daily.get_api_key(env, ssm_client=ssm) == "local-key"
+    assert ssm.calls == []
+
+
+def test_api_key_errors_name_the_parameter_not_the_value():
+    daily = _daily()
+    with pytest.raises(RuntimeError, match="DATAGOV_API_KEY_PARAM"):
+        daily.get_api_key({}, ssm_client=FakeSSM())
+    with pytest.raises(RuntimeError, match="/india-live/prod/k") as err:
+        daily.get_api_key({"DATAGOV_API_KEY_PARAM": "/india-live/prod/k"},
+                          ssm_client=FakeSSM(fail=True))
+    assert "ssm-key-456" not in str(err.value)
+    with pytest.raises(RuntimeError, match="empty"):
+        daily.get_api_key({"DATAGOV_API_KEY_PARAM": "/p"}, ssm_client=FakeSSM(value=" "))
+
+
+def test_sst_config_sets_the_shared_tags_once():
+    config = (ROOT / "sst.config.ts").read_text(encoding="utf-8")
+    assert 'project: "india-live"' in config and 'org: "tactical-hacker"' in config
+    assert "defaultTags: { tags: TAGS }" in config
+    assert "sst.Secret" not in config            # the key lives in Parameter Store
