@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,6 +61,23 @@ class PublishError(Exception):
     """The feed can't be published (not configured, not public, too big, empty)."""
 
 
+class PartialFeedError(PublishError):
+    """The pull came back short: fewer rows than the API's total or the feed's min_rows.
+
+    This usually means data.gov.in was refreshing the feed while we read it, so a
+    later try can succeed. A short pull is never written or uploaded.
+    """
+
+
+# A pull may come back this much short of the API's own total before we call it partial.
+# data.gov.in sometimes ends with an empty page a few rows early; more than this is a gap.
+TOTAL_TOLERANCE = 0.01
+# Tries for a full pull, and the wait between them. Three tries with a minute between
+# them fit in the Lambda's 5-minute limit with room to spare.
+DEFAULT_ATTEMPTS = 3
+DEFAULT_RETRY_WAIT = 60.0
+
+
 @dataclass
 class PublishResult:
     feed: str
@@ -86,24 +104,35 @@ def fetch_all(client: DataGovClient, feed: Feed, *, page_size: int = DEFAULT_PAG
               max_rows: int = DEFAULT_MAX_ROWS,
               log: Callable[[str], None] = lambda _m: None
               ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Every row of the feed, plus the response metadata (title, fields, total)."""
+    """Every row of the feed, plus the response metadata (title, fields, total).
+
+    Raises PartialFeedError if the API's total changes between pages (the feed was
+    refreshed while we read it) or if we end up short of that total.
+    """
     rows: list[dict[str, Any]] = []
     meta: dict[str, Any] = {}
+    first_total: int | None = None
     offset = 0
     while True:
         resp = client.resource(feed.resource_id, offset=offset, limit=page_size)
+        total = resp.total
         if not meta:
             meta = {k: v for k, v in resp.data.items() if k != "records"}
-            total = resp.total
+            first_total = total
             if total is not None and total > max_rows:
                 raise PublishError(f"{feed.name} has {total:,} rows, over the {max_rows:,} "
                                    "limit for the daily job. Backfill it on a laptop instead.")
+        elif total is not None and first_total is not None and total != first_total:
+            raise PartialFeedError(f"{feed.name}: the API's total changed from {first_total:,} "
+                                   f"to {total:,} while paging, so the feed was being refreshed")
         page = resp.records
         rows.extend(page)
-        log(f"  {feed.name}: {len(rows):,} of {meta.get('total', '?')} rows")
+        # Log what the API says about each page, so a short pull can be traced in the logs.
+        log(f"  {feed.name}: page at offset {offset:,} gave {len(page):,} rows "
+            f"(API count {resp.data.get('count', '?')}, total {total if total is not None else '?'}); "
+            f"{len(rows):,} so far")
         if not page:
             break
-        total = resp.total
         if total is not None:
             # The server may cap a page below page_size, so trust the total, not the
             # page length, to know when we're done.
@@ -114,7 +143,40 @@ def fetch_all(client: DataGovClient, feed: Feed, *, page_size: int = DEFAULT_PAG
         if len(rows) > max_rows:
             raise PublishError(f"{feed.name} returned more than {max_rows:,} rows")
         offset += len(page)
+    if first_total is not None and len(rows) < first_total * (1 - TOTAL_TOLERANCE):
+        raise PartialFeedError(f"{feed.name}: got {len(rows):,} rows but the API's total is "
+                               f"{first_total:,}")
     return rows, meta
+
+
+def check_complete(rows: list[dict[str, Any]], feed: Feed) -> None:
+    """Refuse a pull smaller than the feed's min_rows (feeds/<feed>.yaml)."""
+    if feed.min_rows and len(rows) < feed.min_rows:
+        raise PartialFeedError(f"{feed.name}: got {len(rows):,} rows, fewer than the {feed.min_rows:,} "
+                               "a full snapshot has (min_rows in its YAML). The feed is probably "
+                               "being refreshed")
+
+
+def fetch_complete(client: DataGovClient, feed: Feed, *, page_size: int = DEFAULT_PAGE_SIZE,
+                   max_rows: int = DEFAULT_MAX_ROWS, attempts: int = DEFAULT_ATTEMPTS,
+                   retry_wait: float = DEFAULT_RETRY_WAIT,
+                   sleep: Callable[[float], None] = time.sleep,
+                   log: Callable[[str], None] = lambda _m: None
+                   ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """fetch_all, tried again after a wait while the pull comes back partial."""
+    attempts = max(1, attempts)
+    for attempt in range(1, attempts + 1):
+        try:
+            rows, meta = fetch_all(client, feed, page_size=page_size, max_rows=max_rows, log=log)
+            check_complete(rows, feed)
+            return rows, meta
+        except PartialFeedError as e:
+            if attempt == attempts:
+                raise PartialFeedError(f"{e} (still partial after {attempts} tries; "
+                                       "nothing was written or uploaded)") from e
+            log(f"  partial pull, try {attempt} of {attempts}: {e}. Waiting {retry_wait:.0f}s")
+            sleep(retry_wait)
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 # -- write -----------------------------------------------------------------------------
@@ -308,6 +370,8 @@ def upload(result: PublishResult, target: S3Target, s3_client: Any = None) -> li
 def publish_feed(client: DataGovClient, feed: Feed, out_dir: Path, *,
                  target: S3Target | None = None, page_size: int = DEFAULT_PAGE_SIZE,
                  max_rows: int = DEFAULT_MAX_ROWS, s3_client: Any = None,
+                 attempts: int = DEFAULT_ATTEMPTS, retry_wait: float = DEFAULT_RETRY_WAIT,
+                 sleep: Callable[[float], None] = time.sleep,
                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
                  log: Callable[[str], None] = lambda _m: None) -> PublishResult:
     if not feed.configured:
@@ -315,8 +379,9 @@ def publish_feed(client: DataGovClient, feed: Feed, out_dir: Path, *,
     if not feed.public:
         raise PublishError(f"{feed.name} is marked public: false (it can hold personal data), "
                            "so it is never published")
+    rows, meta = fetch_complete(client, feed, page_size=page_size, max_rows=max_rows,
+                                attempts=attempts, retry_wait=retry_wait, sleep=sleep, log=log)
     fetched_at = now()
-    rows, meta = fetch_all(client, feed, page_size=page_size, max_rows=max_rows, log=log)
     result = write_outputs(rows, feed, out_dir, fetched_at, meta)
     result.requests = client.requests_made
     log(f"  wrote {result.rows:,} rows to {out_dir}")

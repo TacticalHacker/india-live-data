@@ -199,3 +199,7 @@ footer { margin-top: 40px; font-size: .86rem; color: var(--ink2); overflow-wrap:
 }
 @media (prefers-reduced-motion: reduce) { *, .window { transition: none !important; } }
 @media print { .window { position: static; max-height: none; } .js-only { display: none; } }
+
+/* Shown when the file covers far fewer stations or states than a full snapshot. */
+.warn { border: 1px solid #f0b400; background: rgba(240, 180, 0, .12); border-radius: 10px;
+  padding: 12px 14px; }

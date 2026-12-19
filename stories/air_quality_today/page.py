@@ -103,6 +103,8 @@ def _md_table(headers: list[str], rows: list[list[Any]]) -> str:
 def render_markdown(story: Story, credit: str) -> str:
     out = [f"# {TITLE}", "",
            f"Snapshot of CPCB's real-time air quality feed, newest reading at {_when(story)}.", ""]
+    if story.partial:
+        out += [f"> **Partial data.** {story.checks[0]}", ""]
     out += [f"- {p}" for p in headline(story)]
     out += ["", "## How many stations are in each band", "",
             _md_table(["Band", "AQI", "Stations", "Share", "What CPCB says it means"],
@@ -142,7 +144,8 @@ def _band_range(i: int) -> str:
 
 
 METHOD = (
-    "Each row of the feed is one pollutant at one station. We read its average value as "
+    "Each row of the feed is one pollutant at one station, so a full snapshot of about 4,000 "
+    "rows covers several hundred stations. We read each row's average value as "
     "that pollutant's sub-index on CPCB's 0-500 scale. Following CPCB's National AQI, a "
     "station's AQI is its highest sub-index, and that pollutant is its main (prominent) "
     "pollutant. A station gets an AQI only if it reports at least 3 pollutants, including "
@@ -349,9 +352,11 @@ def _page_data(story: Story, top: int) -> str:
 
 def render_html(story: Story, credit: str) -> str:
     points = "".join(f"<li>{_e(p)}</li>" for p in headline(story))
+    partial = (f"<p class='warn'><b>Partial data.</b> {_e(story.checks[0])}</p>"
+               if story.partial else "")
     intro = (f"<div class='intro'><h1>{_e(TITLE)}</h1><p class='muted'>A snapshot of CPCB's "
              f"real-time air quality feed. Newest reading: {_e(_when(story))}.</p>"
-             f"<ul class='points'>{points}</ul></div>")
+             f"{partial}<ul class='points'>{points}</ul></div>")
     content, script = intro, ""
     if story.stations_with_aqi:
         top = _bar_top(story)

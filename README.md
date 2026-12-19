@@ -137,6 +137,10 @@ issue or pull request.
   `<feed>.json` (row count, column types, credit line) under `publish-output/`.
   Add `--upload` to copy them to the public S3 bucket. This is the daily job; the
   Lambda runs the same code. Feeds marked `public: false` (Udyam) are refused.
+  A pull that comes back short (fewer rows than the API's own total, or than the
+  feed's `min_rows`, which can happen while data.gov.in refreshes a feed) is tried
+  again after a minute, up to 3 times (`--attempts`, `--retry-wait`). If it stays
+  short, nothing is written or uploaded, so `latest.*` keeps the last full copy.
 
 Two feeds take about 16 requests, so a probe run takes a minute or two.
 Results go to `probe-output/<run time>/`:

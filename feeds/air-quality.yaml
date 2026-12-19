@@ -7,3 +7,9 @@ schedule: hourly
 stale_after: 3h
 # Natural key, used by the probe to look for duplicate rows in a sample page.
 natural_key: [station, pollutant_id, last_update]
+# One row is one pollutant at one station, so a full snapshot is a few thousand rows
+# (3,997 in the probe on 18 Dec 2026: several hundred stations, up to 7 pollutants each).
+# On 19 Dec 2026 the API answered with only 149 rows, all from one state, most likely
+# while the feed was being refreshed. Below this the daily job waits, tries again, and
+# never publishes the short pull.
+min_rows: 2000
