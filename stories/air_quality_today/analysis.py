@@ -48,6 +48,10 @@ MIN_POLLUTANTS = 3
 PM_POLLUTANTS = ("PM2.5", "PM10")
 # A station whose last update is this many hours older than the newest one is "stale".
 STALE_HOURS = 3
+# A full snapshot has several hundred stations across most states (each row is one
+# pollutant at one station, so ~4,000 rows). Fewer than these means a partial file.
+FULL_MIN_STATIONS = 200
+FULL_MIN_STATES = 10
 # Cities need this many stations with an AQI to be ranked on their own.
 MIN_CITY_STATIONS = 1
 
@@ -101,6 +105,8 @@ class Story:
     prominent: list[dict[str, Any]] = field(default_factory=list)
     pollutant_coverage: list[dict[str, Any]] = field(default_factory=list)
     checks: list[str] = field(default_factory=list)
+    # True when the file covers far fewer stations or states than a full snapshot.
+    partial: bool = False
 
     @property
     def poor_or_worse(self) -> int:
@@ -278,7 +284,17 @@ def analyse(path: Path, *, source: str | None = None, top: int = 10) -> Story:
                    count(*) - count(value) AS stations_missing
             FROM readings GROUP BY pollutant ORDER BY stations_reporting DESC, pollutant""")
 
-        checks = unit_checks(con)
+        checks = []
+        all_states = q("SELECT count(DISTINCT state) FROM stations")[0]
+        partial = stations < FULL_MIN_STATIONS or all_states < FULL_MIN_STATES
+        if partial:
+            checks.append(
+                f"This file has only {stations:,} stations in {all_states:,} "
+                f"{'state' if all_states == 1 else 'states'}. A full snapshot has several hundred "
+                "stations across most of India (each row is one pollutant at one station, so "
+                "about 4,000 rows), so this file is probably a partial pull and the rankings "
+                "below cover only part of the country.")
+        checks += unit_checks(con)
         no_aqi = stations - with_aqi
         if no_aqi:
             checks.append(f"{no_aqi} of {stations} stations sent too few readings for an AQI "
@@ -295,6 +311,6 @@ def analyse(path: Path, *, source: str | None = None, top: int = 10) -> Story:
                      bands=bands, worst_stations=worst, cleanest_stations=cleanest,
                      worst_cities=worst_cities, cleanest_cities=cleanest_cities,
                      states_table=states_table, prominent=prominent,
-                     pollutant_coverage=coverage, checks=checks)
+                     pollutant_coverage=coverage, checks=checks, partial=partial)
     finally:
         con.close()

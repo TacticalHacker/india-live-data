@@ -186,3 +186,23 @@ def test_cli_writes_the_page_markdown_and_summary(tmp_path, capsys):
 def test_bucket_url_points_at_latest_parquet():
     assert bucket_url("ild-data") == \
         "https://ild-data.s3.ap-south-1.amazonaws.com/air-quality/latest.parquet"
+
+
+def test_a_file_with_few_stations_is_marked_partial(tmp_path):
+    # Like 19 Dec 2026: a handful of stations from one state instead of several hundred.
+    story = story_from(tmp_path)
+    assert story.partial
+    assert story.checks[0].startswith("This file has only 6 stations in 3 states")
+    page = render_html(story, "credit")
+    assert "Partial data." in page
+    assert "> **Partial data.**" in render_markdown(story, "credit")
+
+
+def test_a_full_looking_file_is_not_marked_partial(tmp_path):
+    rows = []
+    for i in range(210):
+        rows += [row(f"Synthetic Station {i}", f"Testcity {i % 40}", f"State {i % 12}", p, v)
+                 for p, v in [("PM2.5", "120"), ("PM10", "90"), ("NO2", "30")]]
+    story = story_from(tmp_path, rows)
+    assert not story.partial
+    assert "Partial data." not in render_html(story, "credit")

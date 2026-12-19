@@ -84,6 +84,8 @@ def _md_table(headers: list[str], rows: list[list[Any]]) -> str:
 def render_markdown(story: Story, credit: str) -> str:
     out = [f"# {TITLE}", "",
            f"Snapshot of CPCB's real-time air quality feed, newest reading at {_when(story)}.", ""]
+    if story.partial:
+        out += [f"> **Partial data.** {story.checks[0]}", ""]
     out += [f"- {p}" for p in headline(story)]
     out += ["", "## How many stations are in each band", "",
             _md_table(["Band", "AQI", "Stations", "Share", "What CPCB says it means"],
@@ -122,7 +124,8 @@ def _band_range(i: int) -> str:
 
 
 METHOD = (
-    "Each row of the feed is one pollutant at one station. We read its average value as "
+    "Each row of the feed is one pollutant at one station, so a full snapshot of about 4,000 "
+    "rows covers several hundred stations. We read each row's average value as "
     "that pollutant's sub-index on CPCB's 0-500 scale. Following CPCB's National AQI, a "
     "station's AQI is its highest sub-index, and that pollutant is its main (prominent) "
     "pollutant. A station gets an AQI only if it reports at least 3 pollutants, including "
@@ -200,6 +203,7 @@ table{border-collapse:collapse;width:100%;font-size:.92rem;margin-top:8px}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
 th{color:var(--ink2);font-weight:600}
 details{margin-top:8px}summary{cursor:pointer;color:var(--ink2)}
+.warn{border:1px solid #f0b400;background:rgba(240,180,0,.12);border-radius:10px;padding:12px 14px}
 footer{margin-top:48px;font-size:.88rem;color:var(--ink2)}
 """
 
@@ -256,6 +260,8 @@ def render_html(story: Story, credit: str) -> str:
                     f"<div class='card'>{chart}{_details('Show the numbers', table)}</div>")
     checks = "".join(f"<li>{e(c)}</li>" for c in story.checks) or "<li>Nothing unusual found.</li>"
     points = "".join(f"<li>{e(p)}</li>" for p in headline(story))
+    partial = (f"<p class='warn'><b>Partial data.</b> {e(story.checks[0])}</p>"
+               if story.partial else "")
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -263,7 +269,7 @@ def render_html(story: Story, credit: str) -> str:
 <body><main>
 <h1>{e(TITLE)}</h1>
 <p class="muted">A snapshot of CPCB's real-time air quality feed. Newest reading: {e(_when(story))}.</p>
-<div class="stats">{stats}</div>
+{partial}<div class="stats">{stats}</div>
 <ul class="points">{points}</ul>
 {''.join(body)}
 <h2>Checks on this snapshot</h2><ul>{checks}</ul>
