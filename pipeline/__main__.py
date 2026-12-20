@@ -14,8 +14,7 @@ from .api import DEFAULT_BASE_URL, ApiError, DataGovClient
 from .config import FEEDS_DIR, UUID_RE, Feed, load_feeds
 from .envfile import PLACEHOLDER_VALUES, load_env_file
 from .probe import DEFAULT_PAGE_SIZES, check_reachability, probe_feed, save_results
-from .publish import (DEFAULT_ATTEMPTS, DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, DEFAULT_RETRY_WAIT,
-                      PublishError, S3Target, publish_feed)
+from .publish import DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, PublishError, S3Target, publish_feed
 
 KEY_ENV = "DATAGOV_API_KEY"
 
@@ -155,7 +154,6 @@ def cmd_publish(args) -> int:
         try:
             result = publish_feed(client, feeds[name], Path(args.out) / name, target=target,
                                   page_size=args.page_size, max_rows=args.max_rows,
-                                  attempts=args.attempts, retry_wait=args.retry_wait,
                                   log=lambda m: print(m, flush=True))
         except (PublishError, ApiError) as e:
             print(f"  FAILED: [{e}]")
@@ -200,10 +198,6 @@ def main(argv: list[str] | None = None) -> int:
     pu.add_argument("--page-size", type=int, default=DEFAULT_PAGE_SIZE)
     pu.add_argument("--max-rows", type=int, default=DEFAULT_MAX_ROWS,
                     help="stop if a feed is bigger than this (default %(default)s)")
-    pu.add_argument("--attempts", type=int, default=DEFAULT_ATTEMPTS,
-                    help="tries for a full pull if one comes back partial (default %(default)s)")
-    pu.add_argument("--retry-wait", type=float, default=DEFAULT_RETRY_WAIT,
-                    help="seconds to wait between those tries (default %(default)s)")
     pu.add_argument("--upload", action="store_true",
                     help="also upload to S3 (needs DATA_BUCKET and AWS credentials)")
     pu.set_defaults(func=cmd_publish)

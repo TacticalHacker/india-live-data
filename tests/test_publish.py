@@ -14,8 +14,8 @@ import duckdb
 import pytest
 
 from pipeline.config import FEEDS_DIR, load_feeds
-from pipeline.publish import (PartialFeedError, PublishError, S3Target, credit_line, fetch_all,
-                              fetch_complete, object_keys, publish_feed, upload, write_outputs)
+from pipeline.publish import (PublishError, S3Target, credit_line, fetch_all, object_keys,
+                              publish_feed, upload, write_outputs)
 from tests.fakeapi import FakeResponse, load_sample
 from tests.test_probe import AQ, KEY, ROOT, make_api, make_client
 
@@ -251,7 +251,7 @@ def test_sst_config_sets_the_shared_tags_once():
     assert "sst.Secret" not in config            # the key lives in Parameter Store
 
 
-# --- partial pulls (19 Dec 2026: the API answered with 149 rows from one state) -------
+# --- short pulls (19 Dec 2026: the API answered with 149 rows from one state) ---------
 
 def short_page(n: int, total: int | None = None) -> FakeResponse:
     """A page like the one on 19 Dec: n synthetic rows, and a total that says that's all."""
@@ -264,65 +264,39 @@ def short_page(n: int, total: int | None = None) -> FakeResponse:
     return FakeResponse(200, json.dumps(body))
 
 
-def test_air_quality_feed_sets_a_minimum_row_count():
-    assert air_quality().min_rows == 2000
-    assert load_feeds()["mandi-prices"].min_rows == 0
-
-
-def test_a_short_pull_is_retried_and_the_full_one_published(tmp_path):
+@pytest.mark.parametrize("n", [1, 65, 149])
+def test_a_short_pull_is_published_as_it_is(tmp_path, n):
     api = make_api(total_aq=2400)
-    api.script.append(short_page(149))        # first try: mid-refresh, 149 rows "in total"
-    waits: list[float] = []
+    api.script.append(short_page(n))          # mid-refresh: n rows, and "that's all"
     logs: list[str] = []
     s3 = FakeS3()
     result = publish_feed(make_client(api), air_quality(), tmp_path, target=TARGET, s3_client=s3,
-                          now=lambda: FIXED, sleep=waits.append, retry_wait=60, log=logs.append)
-    assert result.rows == 2400
-    assert waits == [60]
-    assert any("partial pull, try [1] of [3]" in m for m in logs)
-    assert any("total [149]" in m for m in logs)   # every page logs the API's own total
+                          now=lambda: FIXED, log=logs.append)
+    assert result.rows == n
+    assert "air-quality/latest.parquet" in [key for _, _, key, _ in s3.uploads]
+    assert len([c for c in api.calls if AQ in c]) == 1     # no waiting for a fuller pull
+    assert any(f"total [{n}]" in m for m in logs)   # every page logs the API's own total
 
 
-def test_a_pull_that_stays_short_fails_and_publishes_nothing(tmp_path):
-    api = make_api(total_aq=2400)
-    api.script += [short_page(149), short_page(149), short_page(149)]
-    waits: list[float] = []
-    s3 = FakeS3()
-    with pytest.raises(PartialFeedError, match="149 rows.*still partial after 3 tries"):
-        publish_feed(make_client(api), air_quality(), tmp_path, target=TARGET, s3_client=s3,
-                     now=lambda: FIXED, sleep=waits.append, retry_wait=5)
-    assert waits == [5, 5]
-    assert s3.uploads == []                    # latest.* keeps the last good copy
-    assert list(tmp_path.iterdir()) == []      # and nothing was written
-
-
-def test_a_total_that_changes_while_paging_is_a_partial_pull():
+def test_a_total_that_changes_while_paging_does_not_stop_the_pull():
     api = make_api(total_aq=2400)
     api.script.append(short_page(1000, total=2400))   # page 1 says 2,400
-    api.script.append(short_page(500, total=3100))    # page 2 says 3,100: refreshed meanwhile
-    with pytest.raises(PartialFeedError, match="changed from 2,400 to 3,100"):
-        fetch_all(make_client(api), air_quality(), page_size=1000)
+    api.script.append(short_page(500, total=1500))    # page 2 says 1,500: refreshed meanwhile
+    rows, _ = fetch_all(make_client(api), air_quality(), page_size=1000)
+    assert len(rows) == 1500
 
 
-def test_ending_short_of_the_apis_total_is_a_partial_pull():
+def test_ending_short_of_the_apis_total_keeps_the_rows_we_got():
     api = make_api(total_aq=2400)
     api.script += [short_page(1000, total=2400), short_page(0, total=2400)]  # empty page early
-    with pytest.raises(PartialFeedError, match="got 1,000 rows but the API's total is 2,400"):
-        fetch_all(make_client(api), air_quality(), page_size=1000)
-
-
-def test_a_few_rows_short_of_the_total_is_tolerated():
-    # data.gov.in can end with an empty page a row or two early; that isn't a gap.
-    api = make_api(total_aq=2400)
-    api.script += [short_page(1000, total=1005), short_page(0, total=1005)]
     rows, _ = fetch_all(make_client(api), air_quality(), page_size=1000)
     assert len(rows) == 1000
 
 
-def test_fetch_complete_with_one_attempt_does_not_wait():
+def test_no_rows_at_all_publishes_nothing(tmp_path):
     api = make_api(total_aq=2400)
-    api.script.append(short_page(149))
-    waits: list[float] = []
-    with pytest.raises(PartialFeedError, match="after 1 tries"):
-        fetch_complete(make_client(api), air_quality(), attempts=1, sleep=waits.append)
-    assert waits == []
+    api.script.append(short_page(0))
+    s3 = FakeS3()
+    with pytest.raises(PublishError, match="no rows"):
+        publish_feed(make_client(api), air_quality(), tmp_path, target=TARGET, s3_client=s3)
+    assert s3.uploads == []

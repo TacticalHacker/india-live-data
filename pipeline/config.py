@@ -28,9 +28,6 @@ class Feed:
     provider: str = ""
     schedule: str = "daily"
     stale_after: str = ""
-    # The daily job refuses a pull with fewer rows than this (0 = no check). It catches a
-    # feed caught half-way through its refresh, which the API's own total doesn't.
-    min_rows: int = 0
     natural_key: list[str] = field(default_factory=list)
     # False for feeds that can hold personal data; the daily job never publishes them.
     public: bool = True
@@ -56,7 +53,6 @@ def load_feed(path: Path) -> Feed:
         provider=str(raw.get("provider", "")),
         schedule=str(raw.get("schedule", "daily")),
         stale_after=str(raw.get("stale_after", "")),
-        min_rows=int(raw.get("min_rows") or 0),
         natural_key=[str(k) for k in (raw.get("natural_key") or [])],
         public=bool(raw.get("public", True)),
         path=path,

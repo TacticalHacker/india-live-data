@@ -31,7 +31,7 @@ flowchart LR
 ## Data flow in plain words
 
 1. **Fetch (in AWS, Mumbai).** The Lambda asks data.gov.in for the whole feed, page by
-   page, and checks it got all of it (see "First real run").
+   page, and publishes however many rows it returns (see "First real run").
 2. **Tidy.** DuckDB gives each column a type, turns `NA` into empty, and adds
    `fetched_at`.
 3. **Store.** Parquet, CSV and a JSON manifest go to the public S3 bucket, twice: a
@@ -94,10 +94,11 @@ stamped 21:00, where a full snapshot is about 4,000 rows across most states. The
 job made one request, and the API's own `total` said 149 was everything, so the code
 stopped as written. The most likely cause is that data.gov.in was refreshing the
 feed at that moment (Andhra Pradesh is the first state in alphabetical order). We
-can't prove that, so PR 12 makes the job check instead of trust: each feed can set
-`min_rows` (air quality: 2,000), a short pull is retried up to 3 times a minute
-apart, and if it stays short nothing is uploaded, so `latest.*` keeps the last full
-copy. Each page's count and total now go in the Lambda log.
+can't prove that. PR 12 made the job refuse pulls under 2,000 rows, but on
+20 December 2026 the API returned only 65 to 104 rows across two runs, so nothing was
+published at all. The job now publishes however many rows the API returns, so `latest.*`
+can be a partial copy. Each page's count and total go in the Lambda log, and the story
+page shows a "Partial data" warning when the file covers few stations.
 
 ## Files in the bucket
 
