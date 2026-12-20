@@ -66,7 +66,7 @@ jobs:
         run: |
           account=$(aws sts get-caller-identity --query Account --output text)
           if [ "$account" != "$AWS_ACCOUNT_ID" ]; then
-            echo "::error::These credentials are for account $account, not $AWS_ACCOUNT_ID. Check the AWS_STORY_ROLE_ARN variable."
+            echo "::error::These credentials are for account [$account], not [$AWS_ACCOUNT_ID]. Check the AWS_STORY_ROLE_ARN variable."
             exit 1
           fi
 
@@ -96,4 +96,4 @@ jobs:
             echo '### Checks on this snapshot'
             jq -r 'if (.checks | length) == 0 then "- Nothing unusual found." else .checks[] | "- " + . end' "$OUT/summary.json"
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "Story page: $URL"
+          echo "Story page: [$URL]"

@@ -279,8 +279,8 @@ def test_a_short_pull_is_retried_and_the_full_one_published(tmp_path):
                           now=lambda: FIXED, sleep=waits.append, retry_wait=60, log=logs.append)
     assert result.rows == 2400
     assert waits == [60]
-    assert any("partial pull, try 1 of 3" in m for m in logs)
-    assert any("total 149" in m for m in logs)   # every page logs the API's own total
+    assert any("partial pull, try [1] of [3]" in m for m in logs)
+    assert any("total [149]" in m for m in logs)   # every page logs the API's own total
 
 
 def test_a_pull_that_stays_short_fails_and_publishes_nothing(tmp_path):

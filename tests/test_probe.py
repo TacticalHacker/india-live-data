@@ -265,7 +265,7 @@ def test_cli_probe_end_to_end(local_server, tmp_path):
 
 def test_cli_check_and_find(local_server, tmp_path):
     p = _run(["check"], local_server, tmp_path, key=None)
-    assert p.returncode == 0 and "OK   catalogue (no key)" in p.stdout
+    assert p.returncode == 0 and "[OK]   [catalogue (no key)]" in p.stdout
     p = _run(["find", "udyam"], local_server, tmp_path)
     assert "11111111-2222-3333-4444-555555555555" in p.stdout
 

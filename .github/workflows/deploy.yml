@@ -68,10 +68,10 @@ jobs:
         run: |
           account=$(aws sts get-caller-identity --query Account --output text)
           if [ "$account" != "$AWS_ACCOUNT_ID" ]; then
-            echo "::error::These credentials are for account $account, not $AWS_ACCOUNT_ID. Check the AWS_DEPLOY_ROLE_ARN variable."
+            echo "::error::These credentials are for account [$account], not [$AWS_ACCOUNT_ID]. Check the AWS_DEPLOY_ROLE_ARN variable."
             exit 1
           fi
-          echo "AWS account $account"
+          echo "AWS account [$account]"
 
       - name: Install SST
         run: pnpm install --frozen-lockfile

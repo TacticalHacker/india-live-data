@@ -202,7 +202,7 @@ class DataGovClient:
 
             if attempt <= retries:
                 delay = self._backoff(attempt, retry_after)
-                self._log(f"  retry {attempt}/{retries} after {last.kind}, waiting {delay:.1f}s")
+                self._log(f"  retry [{attempt}]/[{retries}] after [{last.kind}], waiting [{delay:.1f}]s")
                 self._sleep(delay)
 
         assert last is not None

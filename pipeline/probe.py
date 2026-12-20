@@ -145,7 +145,7 @@ def probe_feed(client: DataGovClient, feed: Feed, out_dir: Path,
             meta = client.resource(feed.resource_id, limit=1)
     except ApiError as e:
         res["error"] = _err(e)
-        log(f"[{feed.name}] FAILED: {e.kind} ({res['error']['message'][:120]})")
+        log(f"[{feed.name}] FAILED: [{e.kind}] ([{res['error']['message'][:120]}])")
         return res
     res["reachable"] = True
     res["metadata_seconds"] = round(meta.elapsed, 2)
@@ -161,7 +161,7 @@ def probe_feed(client: DataGovClient, feed: Feed, out_dir: Path,
     ]
     res["declared_fields"] = declared_fields
     total = meta.total
-    log(f"[{feed.name}] total rows: {total}; title: {res['title']!r}")
+    log(f"[{feed.name}] total rows: [{total}]; title: [{res['title']!r}]")
 
     # 2. Largest page size that returns full pages.
     attempts: list[dict[str, Any]] = []
@@ -169,13 +169,13 @@ def probe_feed(client: DataGovClient, feed: Feed, out_dir: Path,
     for size in sorted(page_sizes):
         if best_size is not None and total is not None and best_size >= total:
             break
-        log(f"[{feed.name}] page size {size} ...")
+        log(f"[{feed.name}] page size [{size}] ...")
         try:
             # One retry only: a timeout at a big page size is itself the answer.
             r = client.resource(feed.resource_id, offset=0, limit=size, max_retries=1)
         except ApiError as e:
             attempts.append({"limit": size, "ok": False, "error": _err(e)})
-            log(f"[{feed.name}]   failed: {e.kind}")
+            log(f"[{feed.name}]   failed: [{e.kind}]")
             break
         got = len(r.records)
         expected = min(size, total) if total is not None else size
@@ -183,7 +183,7 @@ def probe_feed(client: DataGovClient, feed: Feed, out_dir: Path,
         attempts.append({"limit": size, "ok": ok, "rows": got, "count_field": r.data.get("count"),
                          "seconds": round(r.elapsed, 2), "bytes": r.size_bytes,
                          "attempts": r.attempts})
-        log(f"[{feed.name}]   got {got} rows in {r.elapsed:.2f}s ({r.size_bytes:,} bytes)")
+        log(f"[{feed.name}]   got [{got}] rows in [{r.elapsed:.2f}]s ([{r.size_bytes:,}] bytes)")
         if ok:
             best_size, best_records = size, r.records
         else:

@@ -128,9 +128,9 @@ def fetch_all(client: DataGovClient, feed: Feed, *, page_size: int = DEFAULT_PAG
         page = resp.records
         rows.extend(page)
         # Log what the API says about each page, so a short pull can be traced in the logs.
-        log(f"  {feed.name}: page at offset {offset:,} gave {len(page):,} rows "
-            f"(API count {resp.data.get('count', '?')}, total {total if total is not None else '?'}); "
-            f"{len(rows):,} so far")
+        log(f"  [{feed.name}]: page at offset [{offset:,}] gave [{len(page):,}] rows "
+            f"(API count [{resp.data.get('count', '?')}], total [{total if total is not None else '?'}]); "
+            f"[{len(rows):,}] so far")
         if not page:
             break
         if total is not None:
@@ -174,7 +174,7 @@ def fetch_complete(client: DataGovClient, feed: Feed, *, page_size: int = DEFAUL
             if attempt == attempts:
                 raise PartialFeedError(f"{e} (still partial after {attempts} tries; "
                                        "nothing was written or uploaded)") from e
-            log(f"  partial pull, try {attempt} of {attempts}: {e}. Waiting {retry_wait:.0f}s")
+            log(f"  partial pull, try [{attempt}] of [{attempts}]: [{e}]. Waiting [{retry_wait:.0f}]s")
             sleep(retry_wait)
     raise AssertionError("unreachable")  # pragma: no cover
 
@@ -384,8 +384,8 @@ def publish_feed(client: DataGovClient, feed: Feed, out_dir: Path, *,
     fetched_at = now()
     result = write_outputs(rows, feed, out_dir, fetched_at, meta)
     result.requests = client.requests_made
-    log(f"  wrote {result.rows:,} rows to {out_dir}")
+    log(f"  wrote [{result.rows:,}] rows to [{out_dir}]")
     if target is not None:
         keys = upload(result, target, s3_client=s3_client)
-        log(f"  uploaded {len(keys)} files to s3://{target.bucket}")
+        log(f"  uploaded [{len(keys)}] files to [s3://{target.bucket}]")
     return result

@@ -81,5 +81,5 @@ def handler(event: dict[str, Any] | None, context: Any = None) -> dict[str, Any]
         shutil.rmtree(out_dir, ignore_errors=True)
     summary = {"feed": result.feed, "rows": result.rows, "fetched_at": result.fetched_at,
                "requests": result.requests, "uploaded": result.uploaded}
-    print(summary)
+    print(", ".join(f"{name}: [{value}]" for name, value in summary.items()))
     return summary

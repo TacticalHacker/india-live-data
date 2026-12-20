@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             source = args.input or str(DEFAULT_INPUT)
         if source.startswith(("http://", "https://")):
-            print(f"Downloading {source}")
+            print(f"Downloading [{source}]")
             path = fetch(source, Path(tmp))
         else:
             path = Path(source)
@@ -86,11 +86,11 @@ def main(argv: list[str] | None = None) -> int:
     (out / "story.md").write_text(render_markdown(story, credit), encoding="utf-8")
     (out / "summary.json").write_text(json.dumps(story.to_dict(), indent=2, ensure_ascii=False)
                                       + "\n", encoding="utf-8")
-    print(f"{story.stations_with_aqi:,} of {story.stations:,} stations have an AQI; "
-          f"{story.poor_or_worse:,} are Poor or worse.")
+    print(f"[{story.stations_with_aqi:,}] of [{story.stations:,}] stations have an AQI; "
+          f"[{story.poor_or_worse:,}] are Poor or worse.")
     for check in story.checks:
-        print(f"Check: {check}")
-    print(f"Wrote {out / 'index.html'} (open it in a browser), story.md and summary.json")
+        print(f"Check: [{check}]")
+    print(f"Wrote [{out / 'index.html'}] (open it in a browser), story.md and summary.json")
     return 0
 
 

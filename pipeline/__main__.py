@@ -38,10 +38,10 @@ def cmd_check(args) -> int:
     rows = check_reachability(client, feeds.get("air-quality"))
     good = True
     for r in rows:
-        mark = {True: "OK  ", False: "FAIL", None: "SKIP"}[r["ok"]]
+        mark = {True: "[OK]  ", False: "[FAIL]", None: "[SKIP]"}[r["ok"]]
         detail = r.get("detail") or f"{r.get('kind')}: {r.get('message', '')[:120]}"
-        secs = f" ({r['seconds']}s)" if r.get("seconds") is not None else ""
-        print(f"{mark} {r['check']}{secs}: {detail}")
+        secs = f" ([{r['seconds']}]s)" if r.get("seconds") is not None else ""
+        print(f"{mark} [{r['check']}]{secs}: [{detail}]")
         good = good and r["ok"] is not False
     if not good:
         print("\nThe API did not answer from this machine. If this is a timeout or a refused "
@@ -70,7 +70,7 @@ def cmd_probe(args) -> int:
         results.append(probe_feed(client, feed, out_dir, page_sizes=sizes,
                                   timing_pages=args.timing_pages))
     md, js = save_results(out_dir, results, run_id)
-    print(f"\n{client.requests_made} requests made. Report: {md}\nDetails: {js}")
+    print(f"\n[{client.requests_made}] requests made. Report: [{md}]\nDetails: [{js}]")
     print(md.read_text(encoding="utf-8").split("\n## ")[0])
     return 0 if all(r.get("reachable") or r.get("skipped") for r in results) else 1
 
@@ -83,7 +83,7 @@ def cmd_find(args) -> int:
         try:
             r = client.lists(offset=page * args.page_size, limit=args.page_size)
         except ApiError as e:
-            print(f"Catalogue request failed: {e.kind}: {e.args[0][:150]}")
+            print(f"Catalogue request failed: [{e.kind}]: [{e.args[0][:150]}]")
             return 1
         recs = r.records
         if not recs:
@@ -94,11 +94,11 @@ def cmd_find(args) -> int:
                 found += 1
                 fields = ", ".join(str(f.get("id")) for f in rec.get("field") or []
                                    if isinstance(f, dict))
-                print(f"{rec.get('index_name')}  {title}\n    updated {rec.get('updated_date')}; "
-                      f"fields: {fields[:200]}")
+                print(f"[{rec.get('index_name')}]  [{title}]\n    updated [{rec.get('updated_date')}]; "
+                      f"fields: [{fields[:200]}]")
                 if found >= args.max_matches:
                     return 0
-        print(f"(searched {(page + 1) * args.page_size} of {r.total} resources, newest updates first)",
+        print(f"(searched [{(page + 1) * args.page_size}] of [{r.total}] resources, newest updates first)",
               flush=True)
     if not found:
         print("No title matched. Try fewer words, or more pages with --pages.")
@@ -113,7 +113,7 @@ def cmd_export(args) -> int:
     for path in sorted(root.glob("*/raw/*/sample.jsonl.gz")):
         newest[path.parent.name] = path
     if not newest:
-        print(f"No samples under {root}. Run 'run probe' first.")
+        print(f"No samples under [{root}]. Run 'run probe' first.")
         return 1
     out_dir = root / "csv"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -129,10 +129,10 @@ def cmd_export(args) -> int:
             writer = csv.DictWriter(fh, fieldnames=columns)
             writer.writeheader()
             writer.writerows(rows)
-        print(f"{target}  {len(rows)} rows, from run {path.parents[2].name}")
+        print(f"[{target}]  [{len(rows)}] rows, from run [{path.parents[2].name}]")
     if "udyam-registrations" in newest:
         print("\nudyam-registrations.csv holds enterprise names and addresses: keep it private.")
-    print(f"\nOpen the files in Excel, or open the folder with: start {out_dir}")
+    print(f"\nOpen the files in Excel, or open the folder with: start [{out_dir}]")
     return 0
 
 
@@ -151,18 +151,18 @@ def cmd_publish(args) -> int:
     client = _client(args, need_key=True)
     failed = 0
     for name in args.feeds:
-        print(f"{name}:", flush=True)
+        print(f"[{name}]:", flush=True)
         try:
             result = publish_feed(client, feeds[name], Path(args.out) / name, target=target,
                                   page_size=args.page_size, max_rows=args.max_rows,
                                   attempts=args.attempts, retry_wait=args.retry_wait,
                                   log=lambda m: print(m, flush=True))
         except (PublishError, ApiError) as e:
-            print(f"  FAILED: {e}")
+            print(f"  FAILED: [{e}]")
             failed += 1
             continue
         for kind, path in result.files.items():
-            print(f"  {kind}: {path}")
+            print(f"  [{kind}]: [{path}]")
     return 1 if failed else 0
 
 
