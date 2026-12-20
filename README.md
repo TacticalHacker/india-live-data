@@ -263,7 +263,7 @@ python -m pipeline publish air-quality --upload
 
 Two workflows can be started by hand from the Actions tab:
 
-- **Deploy**: runs `sst deploy --stage prod` from the branch you pick. Nothing else.
+- **Deploy**: runs the tests, then `sst deploy --stage prod`. Only `main` can be deployed.
 - **Build and publish the story**: builds the air-quality story from the bucket's
   newest file and uploads it to
   `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`.

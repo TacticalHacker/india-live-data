@@ -35,7 +35,8 @@ jobs:
     env:
       BUCKET: ${{ vars.DATA_BUCKET }}
     steps:
-      - uses: actions/checkout@v4
+      # v6 or newer: this repo uses SHA-256 commit ids, which v4 can't fetch.
+      - uses: actions/checkout@v6
 
       - uses: actions/setup-python@v5
         with:

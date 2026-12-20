@@ -1,10 +1,8 @@
-# Deploy the prod stage (sst deploy --stage prod). Nothing else: invoke the Lambda
-# yourself afterwards, then run "Build and publish the story".
+# Test, then deploy the prod stage (sst deploy --stage prod). Nothing else: invoke the
+# Lambda yourself afterwards, then run "Build and publish the story".
 #
-# Started by hand only: Actions tab > "Deploy" > Run workflow. "Use workflow from"
-# picks the branch, and that branch's code is what gets deployed to prod. The "prod"
-# environment is where to add protection (a required reviewer, or only main allowed):
-# see docs/infra/github-deploy/README.md.
+# Started by hand only: Actions tab > "Deploy" > Run workflow. Merging never deploys.
+# The "prod" environment only accepts main: see docs/infra/github-deploy/README.md.
 #
 # AWS access is short-lived, through GitHub's OIDC: no AWS keys are stored in GitHub.
 # The deploy role is only trusted for this repo's "prod" environment.
@@ -32,7 +30,8 @@ jobs:
     environment: prod
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      # v6 or newer: this repo uses SHA-256 commit ids, which v4 can't fetch.
+      - uses: actions/checkout@v6
 
       - uses: pnpm/action-setup@v4
         with:
@@ -46,6 +45,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      # Before the AWS sign-in, so a failing test stops the deploy.
+      - name: Run the tests
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pytest -q
 
       # SST packages the Python Lambda with uv.
       - uses: astral-sh/setup-uv@v6
@@ -72,18 +79,24 @@ jobs:
       - name: Deploy (sst deploy --stage prod)
         run: pnpm run deploy
 
-      - name: Summary
+      # Runs even when an earlier step failed, so the run page always shows what happened.
+      - name: Deployment summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
+          if [ "$JOB_STATUS" = "success" ]; then RESULT="✅ Succeeded"; else RESULT="❌ $JOB_STATUS"; fi
           {
-            echo "## Deployed prod"
+            echo "## PROD deployment"
             echo
-            echo "From \`$GITHUB_REF_NAME\` (\`${GITHUB_SHA::7}\`)."
-            if [ -f .sst/outputs.json ]; then
-              echo
-              echo '| Output | Value |'
-              echo '|---|---|'
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Result (SST, $AWS_REGION) | $RESULT |"
+            echo "| Commit | \`${GITHUB_SHA::7}\` on \`$GITHUB_REF_NAME\` |"
+            echo "| AWS account | \`$AWS_ACCOUNT_ID\` |"
+            if [ "$JOB_STATUS" = "success" ] && [ -f .sst/outputs.json ]; then
               jq -r 'to_entries[] | "| \(.key) | \(.value) |"' .sst/outputs.json
+              echo
+              echo 'Next: invoke the air-quality Lambda with `{"feed": "air-quality"}`, then run "Build and publish the story".'
             fi
-            echo
-            echo 'Next: invoke the air-quality Lambda with `{"feed": "air-quality"}`, then run "Build and publish the story".'
           } >> "$GITHUB_STEP_SUMMARY"

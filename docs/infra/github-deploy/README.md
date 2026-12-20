@@ -4,7 +4,7 @@ There are two workflows, both started by hand from the Actions tab:
 
 | Workflow | File | What it does | GitHub environment | AWS role |
 |---|---|---|---|---|
-| **Deploy** | `.github/workflows/deploy.yml` | `sst deploy --stage prod`, nothing else | `prod` | `india-live-data-github-deploy` |
+| **Deploy** | `.github/workflows/deploy.yml` | the tests, then `sst deploy --stage prod` | `prod` | `india-live-data-github-deploy` |
 | **Build and publish the story** | `.github/workflows/story.yml` | reads `air-quality/latest.parquet` from the public bucket, builds the story, uploads `index.html`, `story.md` and `summary.json` to `stories/air-quality-today/` | `story` | `india-live-data-github-story` |
 
 Neither runs the Lambda: you invoke it yourself in between (AWS console, test event
@@ -15,13 +15,21 @@ AWS swaps it for temporary credentials of one IAM role. No AWS keys are stored i
 GitHub. Each role trusts only one environment of **TacticalHacker/india-live-data**,
 so forks, other repos and the other workflow can't use it.
 
+The trust policies use GitHub's immutable subject: the owner and repo by name and
+numeric id (`repo:TacticalHacker@35533398/india-live-data@1502134866:environment:prod`).
+The plain `repo:TacticalHacker/india-live-data:...` form is refused with
+"Not authorized to perform sts:AssumeRoleWithWebIdentity". If the repo is ever
+recreated the ids change; read the new prefix with
+`gh api repos/TacticalHacker/india-live-data/actions/oidc/customization/sub`.
+
 Do steps 1 and 2 once, as an admin of AWS account `120221317545`, then step 3 in
 GitHub. Run the commands from the repo root.
 
 ## 1. AWS: let the account trust GitHub's tokens
 
 Skip this if the account already has the provider `token.actions.githubusercontent.com`
-(IAM > Identity providers).
+(IAM > Identity providers). An account can only have one, shared by every repo that
+deploys to it.
 
 ```bash
 aws iam create-open-id-connect-provider \
@@ -71,10 +79,9 @@ In the repo: **Settings > Environments > New environment**.
 
 - **`prod`**: add the environment variable `AWS_DEPLOY_ROLE_ARN` =
   `arn:aws:iam::120221317545:role/india-live-data-github-deploy`.
-  Worth adding, because any branch you pick deploys to prod:
-  - **Required reviewers**: add yourself, so every deploy waits for your click.
-  - **Deployment branches and tags**: limit to `main` if you only want main deployed
-    (then the branch picker only works for main).
+  Under **Deployment branches and tags**, allow only `main`: a run from any other
+  branch is then refused. Optional: add yourself under **Required reviewers**, so
+  every deploy waits for your click.
 - **`story`**: add two environment variables:
   - `AWS_STORY_ROLE_ARN` = `arn:aws:iam::120221317545:role/india-live-data-github-story`
   - `DATA_BUCKET` = the `bucket` output of `sst deploy` (today
@@ -85,7 +92,7 @@ are needed.
 
 ## Run them
 
-1. Actions > **Deploy** > Run workflow > pick the branch. The run summary lists SST's
+1. Actions > **Deploy** > Run workflow > `main`. The run summary lists SST's
    outputs (bucket, Lambda name).
 2. Invoke the air-quality Lambda yourself with `{"feed": "air-quality"}`.
 3. Actions > **Build and publish the story** > Run workflow. The run summary shows the

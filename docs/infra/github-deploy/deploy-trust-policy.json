@@ -11,7 +11,7 @@
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:TacticalHacker/india-live-data:environment:prod"
+          "token.actions.githubusercontent.com:sub": "repo:TacticalHacker@35533398/india-live-data@1502134866:environment:prod"
         }
       }
     }
