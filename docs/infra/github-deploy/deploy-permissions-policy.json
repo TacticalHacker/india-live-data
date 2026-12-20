@@ -36,8 +36,8 @@
       "Effect": "Allow",
       "Action": "s3:*",
       "Resource": [
-        "arn:aws:s3:::india-live-data-prod-*",
-        "arn:aws:s3:::india-live-data-prod-*/*"
+        "arn:aws:s3:::india-live-data",
+        "arn:aws:s3:::india-live-data/*"
       ]
     },
     {

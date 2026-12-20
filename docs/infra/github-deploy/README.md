@@ -42,9 +42,9 @@ aws iam create-open-id-connect-provider \
 
 **Deploy role.** [`deploy-permissions-policy.json`](deploy-permissions-policy.json)
 gives what `sst deploy` needs for this app and nothing account-wide: SST's own state
-and asset buckets and its `/sst/` parameters, and resources whose names start with
-`india-live-data-prod-` (the data bucket, the Lambda, its log group and its role, plus
-the schedule). It can't read the data.gov.in key in Parameter Store; only the Lambda can.
+and asset buckets and its `/sst/` parameters, the data bucket `india-live-data`, and
+resources whose names start with `india-live-data-prod-` (the Lambda, its log group and
+the roles), plus the schedule. These match the names in `sst.config.ts`. It can't read the data.gov.in key in Parameter Store; only the Lambda can.
 
 ```bash
 aws iam create-role --role-name india-live-data-github-deploy \
@@ -85,7 +85,7 @@ In the repo: **Settings > Environments > New environment**.
 - **`story`**: add two environment variables:
   - `AWS_STORY_ROLE_ARN` = `arn:aws:iam::120221317545:role/india-live-data-github-story`
   - `DATA_BUCKET` = the `bucket` output of `sst deploy` (today
-    `india-live-data-prod-databucket-bbcczkvh`)
+    `india-live-data`)
 
 ARNs and bucket names give no access by themselves, so variables are fine; no secrets
 are needed.

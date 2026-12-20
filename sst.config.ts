@@ -67,6 +67,20 @@ export default $config({
 
     const isProd = $app.stage === PROD_STAGE;
 
+    // --- Names ------------------------------------------------------------------------
+    // Set here so they are short and predictable; left alone, SST adds its own words and
+    // random letters. Changing one replaces that resource, and for the bucket that means
+    // a new, empty one at a new public address. The GitHub roles' policies in
+    // docs/infra/github-deploy/ match these names, so keep them in step.
+    const prefix = `${$app.name}-${$app.stage}`;
+    const names = {
+      // Part of the public address, so prod gets the plain name. S3 names are shared by
+      // every AWS customer and must be lower case.
+      bucket: isProd ? $app.name : prefix.toLowerCase(),
+      scheduleGroup: prefix,
+      airQuality: `${prefix}-air-quality`,
+    };
+
     // --- Secret: the data.gov.in key in Parameter Store ------------------------------
     // Created by hand with the AWS CLI (README step 3), so the value never passes
     // through SST. Standard tier, encrypted with the AWS-managed aws/ssm key: no
@@ -81,12 +95,15 @@ export default $config({
     // upload code already takes an S3-compatible endpoint (docs/design/infra.md).
     const bucket = new sst.aws.Bucket("Data", {
       access: isProd ? "public" : undefined,
+      transform: { bucket: { bucket: names.bucket } },
     });
 
     // --- Daily job ------------------------------------------------------------------
     // EventBridge Scheduler schedules can't carry tags, but the group they sit in can,
     // so the schedules go in a tagged group of our own instead of "default".
-    const schedules = new aws.scheduler.ScheduleGroup("Schedules", {});
+    const schedules = new aws.scheduler.ScheduleGroup("Schedules", {
+      name: names.scheduleGroup,
+    });
 
     // One Cron per feed. Start with air quality: small (about 4,000 rows), no
     // personal data. Add a feed by copying this block with another event.feed.
@@ -96,9 +113,11 @@ export default $config({
       event: { feed: "air-quality" },
       retries: 1,
       transform: {
-        schedule: { groupName: schedules.name },
+        schedule: { name: names.airQuality, groupName: schedules.name },
+        role: { name: `${names.airQuality}-schedule` },
       },
       function: {
+        name: names.airQuality,
         handler: "functions/src/ild_functions/daily.handler",
         runtime: "python3.12",
         architecture: "x86_64",
@@ -112,6 +131,14 @@ export default $config({
         environment: {
           DATAGOV_API_KEY_PARAM: apiKeyParam,
           DATA_BUCKET: bucket.name,
+        },
+        transform: {
+          role: { name: `${names.airQuality}-lambda` },
+          // SST ignores later changes to a log group's name; this one follows the Lambda's.
+          logGroup: (args, opts) => {
+            args.name = `/aws/lambda/${names.airQuality}`;
+            opts.ignoreChanges = [];
+          },
         },
       },
     });

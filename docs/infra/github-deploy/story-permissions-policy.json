@@ -5,7 +5,7 @@
       "Sid": "WriteStoryPagesOnly",
       "Effect": "Allow",
       "Action": "s3:PutObject",
-      "Resource": "arn:aws:s3:::india-live-data-prod-databucket-*/stories/*"
+      "Resource": "arn:aws:s3:::india-live-data/stories/*"
     }
   ]
 }

@@ -73,17 +73,16 @@ What we didn't pick:
 
 ## Deployed resources (prod)
 
-From Roshan's first `sst deploy --stage prod` on 19 December 2026. SST adds random
-suffixes to names, so they change if the stage is ever removed and recreated;
-`sst deploy` prints the current ones.
+The names are set in `sst.config.ts` (`names`). The first deploy, on 19 December 2026, used
+SST's generated names; everything was recreated with these on 20 December 2026.
 
 | What | Name |
 |---|---|
-| Lambda (the `airQualityFunction` output) | `india-live-data-prod-AirQualityDailyHandlerFunction-bdnezbwm` |
-| S3 bucket (the `bucket` output) | `india-live-data-prod-databucket-bbcczkvh` |
+| Lambda (the `airQualityFunction` output) | `india-live-data-prod-air-quality` |
+| S3 bucket (the `bucket` output) | `india-live-data` |
 | API key parameter | `/india-live/prod/data-gov-in-api-key` |
-| Newest air-quality CSV (`publicUrl`) | https://india-live-data-prod-databucket-bbcczkvh.s3.ap-south-1.amazonaws.com/air-quality/latest.csv |
-| Story page (after the Story workflow) | https://india-live-data-prod-databucket-bbcczkvh.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html |
+| Newest air-quality CSV (`publicUrl`) | https://india-live-data.s3.ap-south-1.amazonaws.com/air-quality/latest.csv |
+| Story page (after the Story workflow) | https://india-live-data.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html |
 
 ## First real run (19 December 2026)
 
