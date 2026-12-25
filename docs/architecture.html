@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>India Live Data: architecture</title>
+<!-- One self-contained page: no scripts, nothing loaded from elsewhere. Keep it in step
+     with sst.config.ts, .github/workflows/ and docs/design/infra.md. -->
+<style>
+:root { color-scheme: light dark; --bg:#fbfbf9; --fg:#1d2522; --mute:#56625d; --line:#c9d0cc; --box:#fff; --zone:#f0f3f1; --key:#0b7a5b; }
+@media (prefers-color-scheme: dark) { :root { --bg:#141917; --fg:#e6ebe8; --mute:#a3afa9; --line:#3d4843; --box:#1e2522; --zone:#191f1c; --key:#4cc79f; } }
+body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui,sans-serif; }
+main { max-width:1150px; margin:0 auto; padding:40px 20px 64px; }
+h1 { font-size:30px; line-height:1.2; margin:0 0 8px; }
+h2 { font-size:20px; margin:40px 0 10px; }
+p,ol { max-width:72ch; }
+li { margin:6px 0; }
+figure { margin:28px 0 0; }
+.scroll { overflow-x:auto; }
+svg { display:block; width:100%; min-width:960px; height:auto; color:var(--fg); }
+figcaption,.lede { color:var(--mute); }
+.box { fill:var(--box); stroke:var(--line); stroke-width:1.5; }
+.key { stroke:var(--key); stroke-width:2.5; }
+.zone { fill:var(--zone); stroke:var(--line); stroke-dasharray:5 5; }
+.a { fill:none; stroke:currentColor; stroke-width:1.5; }
+.d { stroke-dasharray:4 4; }
+svg text { fill:currentColor; font-family:inherit; }
+.t { font-size:15px; font-weight:650; }
+.s,.l { font-size:13px; }
+.s,.z { fill:var(--mute); }
+.z { font-size:13px; font-weight:650; }
+table { border-collapse:collapse; width:100%; }
+th,td { text-align:left; vertical-align:top; padding:8px 14px 8px 0; border-bottom:1px solid var(--line); }
+code { font-size:.9em; }
+</style>
+</head>
+<body><main>
+<h1>How India Live Data works</h1>
+<p class="lede">Scheduled jobs copy open data from data.gov.in into plain files that anyone can download.</p>
+<figure><div class="scroll">
+<svg viewBox="0 0 1150 670" role="img" aria-label="Lambdas in AWS Mumbai fetch feeds from data.gov.in on a schedule and write files to a public S3 bucket. People download the files, and GitHub Actions deploys the system, builds the story page and checks the data is recent.">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect class="zone" x="300" y="40" width="540" height="430" rx="12"/><text class="z" x="316" y="64">AWS Mumbai (ap-south-1)</text><rect class="zone" x="300" y="530" width="840" height="126" rx="12"/><text class="z" x="316" y="554">GitHub Actions</text>
+<rect class="box" x="20" y="220" width="180" height="80" rx="8"/><text class="t" x="34" y="246">api.data.gov.in</text><text class="s" x="34" y="266">Answers Indian</text><text class="s" x="34" y="284">networks only</text>
+<rect class="box" x="330" y="84" width="200" height="72" rx="8"/><text class="t" x="344" y="110">Scheduler</text><text class="s" x="344" y="130">Air quality: hourly, :10</text><text class="s" x="344" y="148">Mandi: 21:40 IST</text>
+<rect class="box" x="610" y="84" width="200" height="72" rx="8"/><text class="t" x="624" y="110">Parameter Store</text><text class="s" x="624" y="130">data.gov.in API key,</text><text class="s" x="624" y="148">encrypted</text>
+<rect class="box key" x="330" y="220" width="200" height="80" rx="8"/><text class="t" x="344" y="246">Lambda, one per feed</text><text class="s" x="344" y="266">Fetch, tidy, fill gaps,</text><text class="s" x="344" y="284">write Parquet and CSV</text>
+<rect class="box" x="610" y="220" width="200" height="200" rx="8"/><text class="t" x="624" y="246">Public S3 bucket</text><text class="s" x="624" y="266">Dated copies:</text><text class="s" x="624" y="284">exactly one pull each</text><text class="s" x="624" y="302"></text><text class="s" x="624" y="320">latest.*:</text><text class="s" x="624" y="338">newest data, gaps filled</text><text class="s" x="624" y="356"></text><text class="s" x="624" y="374">stories/: the web page</text>
+<rect class="box" x="950" y="220" width="180" height="80" rx="8"/><text class="t" x="964" y="246">Anyone</text><text class="s" x="964" y="266">Excel, DuckDB, pandas,</text><text class="s" x="964" y="284">browser</text>
+<rect class="box" x="20" y="366" width="180" height="72" rx="8"/><text class="t" x="34" y="392">Laptop in India</text><text class="s" x="34" y="412">Probe new feeds,</text><text class="s" x="34" y="430">run big backfills</text>
+<rect class="box" x="330" y="568" width="200" height="72" rx="8"/><text class="t" x="344" y="594">Deploy</text><text class="s" x="344" y="614">Started by hand,</text><text class="s" x="344" y="632">runs the tests first</text>
+<rect class="box" x="610" y="568" width="200" height="72" rx="8"/><text class="t" x="624" y="594">Story</text><text class="s" x="624" y="614">Every morning,</text><text class="s" x="624" y="632">about 09:00 IST</text>
+<rect class="box" x="950" y="568" width="180" height="72" rx="8"/><text class="t" x="964" y="594">Freshness check</text><text class="s" x="964" y="614">Every morning; opens</text><text class="s" x="964" y="632">an issue if data is old</text>
+<path class="a " d="M200 260H326" marker-end="url(#arrow)"/><text class="l" x="212" y="250" text-anchor="start">JSON pages</text>
+<path class="a " d="M370 156V216" marker-end="url(#arrow)"/><text class="l" x="378" y="190" text-anchor="start">starts</text>
+<path class="a " d="M710 156V188H470V216" marker-end="url(#arrow)"/><text class="l" x="590" y="181" text-anchor="middle">API key</text>
+<path class="a " d="M530 244H606" marker-end="url(#arrow)"/><text class="l" x="568" y="236" text-anchor="middle">writes</text>
+<path class="a d" d="M610 284H534" marker-end="url(#arrow)"/><text class="l" x="570" y="302" text-anchor="middle">last file</text>
+<path class="a " d="M810 260H946" marker-end="url(#arrow)"/><text class="l" x="893" y="250" text-anchor="middle">downloads</text>
+<path class="a " d="M200 402H606" marker-end="url(#arrow)"/><text class="l" x="400" y="392" text-anchor="middle">publish --upload</text>
+<path class="a " d="M430 568V474" marker-end="url(#arrow)"/><text class="l" x="440" y="508" text-anchor="start">sst deploy</text>
+<path class="a " d="M670 568V424" marker-end="url(#arrow)"/><text class="l" x="662" y="508" text-anchor="end">page</text>
+<path class="a " d="M750 420V564" marker-end="url(#arrow)"/><text class="l" x="760" y="508" text-anchor="start">latest.parquet</text>
+<path class="a " d="M810 380H1040V564" marker-end="url(#arrow)"/><text class="l" x="1050" y="440" text-anchor="start">latest.json</text>
+</svg></div>
+<figcaption>Arrows point the way data moves. The Lambda (green outline) does the work; everything after it reads only the public bucket. The dashed arrow is used for air quality only.</figcaption>
+</figure>
+
+<h2>What one run does</h2>
+<ol>
+<li><b>Start.</b> The scheduler starts the feed's Lambda, which reads the API key.</li>
+<li><b>Fetch.</b> It asks data.gov.in for the feed, page by page, at most one request a second, and retries when the site fails.</li>
+<li><b>Tidy.</b> DuckDB gives each column a type, turns "NA" into empty and adds <code>fetched_at</code>.</li>
+<li><b>Fill gaps (air quality).</b> data.gov.in refills this feed state by state, so a pull can miss whole states. <code>latest.*</code> keeps rows fetched in the last 3 hours for the missing stations.</li>
+<li><b>Publish.</b> Parquet, CSV and a JSON manifest go up as a dated copy first, then as <code>latest.*</code>.</li>
+</ol>
+
+<h2>What runs when</h2>
+<div class="scroll"><table>
+<thead><tr><th>Job</th><th>When</th><th>Where</th><th>Code</th></tr></thead>
+<tbody>
+<tr><td>Air quality</td><td>Every hour, 10 past</td><td>AWS Lambda</td><td><code>pipeline/publish.py</code></td></tr>
+<tr><td>Mandi prices</td><td>Every day, 21:40 IST</td><td>AWS Lambda</td><td><code>pipeline/publish.py</code></td></tr>
+<tr><td>Story page</td><td>Every day, about 09:00 IST</td><td>GitHub Actions</td><td><code>stories/air_quality_today/</code></td></tr>
+<tr><td>Freshness check</td><td>Every day, about 09:50 IST</td><td>GitHub Actions</td><td><code>pipeline/freshness.py</code></td></tr>
+<tr><td>Tests</td><td>Every pull request, and after a merge</td><td>GitHub Actions</td><td><code>tests/</code></td></tr>
+<tr><td>Deploy</td><td>By hand, from <code>main</code></td><td>GitHub Actions</td><td><code>sst.config.ts</code></td></tr>
+</tbody></table></div>
+
+<h2>What is never published</h2>
+<p>Udyam business registrations can hold people's names and addresses. That feed is marked <code>public: false</code>, and the publish code refuses it before making a single request.</p>
+</main></body></html>

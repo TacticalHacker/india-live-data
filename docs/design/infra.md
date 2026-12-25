@@ -3,11 +3,11 @@
 Status: proposed 18 December 2026; storage moved from Cloudflare R2 to S3 on
 19 December 2026; **first deployed to prod on 19 December 2026** (see "Deployed
 resources"). This is the plan the `sst.config.ts` in this repo follows; change both
-together.
+together. A one-page picture of the whole system is in `docs/architecture.html`.
 
 ## In one paragraph
 
-A small Python job runs once a day in AWS Lambda in Mumbai. It downloads one
+A small Python job runs on a schedule in AWS Lambda in Mumbai, once per feed. It downloads one
 data.gov.in feed in full, tidies it with DuckDB, and uploads Parquet, CSV and a
 small JSON manifest to a public S3 bucket in the same region. SST describes all of it in
 one TypeScript file, `sst.config.ts`. The job itself is the same Python CLI we
@@ -15,7 +15,7 @@ run on our laptops, so the Lambda is only a thin wrapper.
 
 ```mermaid
 flowchart LR
-    S["EventBridge Scheduler<br/>07:30 IST daily<br/>(SST CronV2)"] --> L
+    S["EventBridge Scheduler<br/>hourly or daily, per feed<br/>(SST CronV2)"] --> L
     subgraph AWS["AWS ap-south-1 (Mumbai)"]
         L["Lambda, Python 3.12<br/>functions/.../daily.py"] --> P["pipeline.publish<br/>(same code as the CLI)"]
         P --> D["DuckDB in /tmp<br/>types, NULLs, fetched_at"]
@@ -25,6 +25,8 @@ flowchart LR
     end
     P -- "HTTPS, 1 request/s" --> G["api.data.gov.in<br/>(answers Indian IPs only)"]
     B -- "public GET" --> U["Anyone: Excel, DuckDB,<br/>pandas, curl"]
+    B -- "last latest.parquet" --> P
+    GH["GitHub Actions:<br/>story page, freshness check"] <--> B
     LAP["Laptop<br/>python -m pipeline publish"] -. "backfills, debugging" .-> B
 ```
 
@@ -34,14 +36,15 @@ flowchart LR
    page, and publishes however many rows it returns (see "First real run").
 2. **Tidy.** DuckDB gives each column a type, turns `NA` into empty, and adds
    `fetched_at`.
-3. **Store.** Parquet, CSV and a JSON manifest go to the public S3 bucket, twice: a
+3. **Fill (air quality).** If the pull is missing stations, `latest.*` keeps their rows
+   from the last 3 hours (see "Short pulls").
+4. **Store.** Parquet, CSV and a JSON manifest go to the public S3 bucket, twice: a
    dated copy that is never changed, and `latest.*`, which each run replaces.
-4. **Tell the story (anywhere).** `python -m stories.air_quality_today --bucket <bucket>`
+5. **Tell the story (anywhere).** `python -m stories.air_quality_today --bucket <bucket>`
    downloads `air-quality/latest.parquet` from the public bucket (no AWS login), works
    out the numbers, and writes one self-contained `index.html`. The page has no live
-   link to S3: it shows what was true when the script last ran. The daily 07:30 run
-   updates the data, not the page; rebuild the page (or run the Story workflow) to
-   refresh it.
+   link to S3: it shows what was true when the script last ran. The hourly job
+   updates the data, not the page; the Story workflow rebuilds the page every morning.
 
 ## Decisions
 
@@ -51,7 +54,7 @@ flowchart LR
 | Infra tool | **SST v4** (TypeScript config) | One file describes the whole setup. Roshan already used SST for the DCGAN site. The config is TypeScript, but all pipeline code stays Python, so Nikhil never has to touch it. |
 | Account and stage | **AWS account `120221317545`, stage `prod`** | One account just for this project. `sst.config.ts` refuses to deploy with credentials for any other account (the AWS provider's `allowedAccountIds`, plus an early check with a clear message). `prod` is the only long-lived stage; any other stage is for trying things out and stays private. |
 | Region | **AWS ap-south-1 (Mumbai)** | data.gov.in blocks requests from outside India, so the fetcher has to run on an Indian network. GitHub Actions runners are outside India and can't fetch. |
-| Schedule | **Daily, 07:30 IST** (SST `CronV2` with `timezone: Asia/Kolkata`) | A daily snapshot is enough to start. Air quality changes hourly; moving to hourly is a one-line change (open question below). |
+| Schedule | **Air quality hourly at :10; mandi prices daily at 21:40 IST** (SST `CronV2` with `timezone: Asia/Kolkata`) | Air quality changes every hour, and one run a day kept catching it half filled (see "Short pulls"). Mandi prices are for the current day, so they are fetched in the evening. |
 | Code shape | **Python CLI with a thin Lambda wrapper** | `python -m pipeline publish air-quality` does the work anywhere. `functions/src/ild_functions/daily.py` only reads settings and calls it. Bugs can be reproduced on a laptop. |
 | Processing | **DuckDB** | Already used by the probe. Reads the API's JSON, gives each column a real type (number, date, timestamp, text), turns `NA` into NULL and writes Parquet and CSV, with no pandas. |
 | Output format | **Parquet + CSV + JSON manifest** | Parquet for data tools, CSV (with a UTF-8 BOM) for Excel, manifest for row counts, column types and the credit line. |
@@ -60,7 +63,7 @@ flowchart LR
 | Tags | **Set once on the AWS provider** (`defaultTags` in `sst.config.ts`): `project: india-live`, `org: tactical-hacker` | Every AWS resource that supports tags gets them, with no per-resource code. SST adds `sst:app` and `sst:stage` next to them. See "Tags" below for what isn't covered. |
 | Secret (data.gov.in key) | **SSM Parameter Store SecureString**, standard tier, AWS-managed `aws/ssm` key | Free, encrypted, and created by hand with the AWS CLI, so the value never passes through SST or its state. The Lambda reads it at run time with a role that may read only that one parameter, and keeps it for the life of the container. No customer-managed KMS key (that would cost about $1 a month and add a key policy to look after). |
 | Database | **None: plain files** | The product is files people download. A database (for example Postgres on Render, whose free tier expires after 30 days) would add cost and upkeep without helping anyone download data. |
-| Deploys from GitHub | **Two manual workflows**: Deploy (tests, then `sst deploy`) and Story (build and upload the page) | Kept apart so each run is short and does one thing; the Lambda is invoked by hand between them. The repo is public, so standard GitHub-hosted runner minutes are free. Runners are outside India, which is fine: they never call data.gov.in, only AWS and the public bucket. Setup: `docs/infra/github-deploy/`. |
+| Deploys from GitHub | **Deploy** (by hand: tests, then `sst deploy`) and **Story** (every morning and by hand: build and upload the page) | Kept apart so each run is short and does one thing. The repo is public, so standard GitHub-hosted runner minutes are free. Runners are outside India, which is fine: they never call data.gov.in, only AWS and the public bucket. Setup: `docs/infra/github-deploy/`. |
 | Lambda packaging | **zip, x86_64** | SST builds Python Lambdas from a uv workspace and installs Linux wheels for the Lambda runtime (manylinux_2_28 for Python 3.12) even when deploying from a Mac. DuckDB and boto3 fit well under the 250 MB unzipped limit. If that ever fails, switch to `python: { container: true }` (needs Docker). |
 
 What we didn't pick:
@@ -79,6 +82,7 @@ SST's generated names; everything was recreated with these on 20 December 2026.
 | What | Name |
 |---|---|
 | Lambda (the `airQualityFunction` output) | `india-live-data-prod-air-quality` |
+| Lambda for mandi prices (the `mandiPricesFunction` output) | `india-live-data-prod-mandi-prices` (from the next deploy) |
 | S3 bucket (the `bucket` output) | `india-live-data` |
 | API key parameter | `/india-live/prod/data-gov-in-api-key` |
 | Newest air-quality CSV (`publicUrl`) | https://india-live-data.s3.ap-south-1.amazonaws.com/air-quality/latest.csv |
@@ -99,6 +103,33 @@ can't prove that. PR 12 made the job refuse pulls under 2,000 rows, but on
 published at all. The job now publishes however many rows the API returns, so `latest.*`
 can be a partial copy. Each page's count and total go in the Lambda log, and the story
 page shows a "Partial data" warning when the file covers few stations.
+
+## Short pulls (25 December 2026)
+
+The daily 07:30 IST runs explain it. Every one was partial:
+
+| Run (07:30 IST) | Rows | Feed's own update time (IST) |
+|---|---|---|
+| 21 December | 5 | 19 December, 02:32 |
+| 22 December | 1,777 | 07:14 |
+| 23 December | 2,132 | 07:20 |
+| 24 December | 1,234 | 07:27 |
+| 25 December | 1,325 | 07:18 |
+
+The file from 25 December has only Andhra Pradesh to Haryana: data.gov.in appears to
+empty the feed at each refresh and refill it state by state, in alphabetical order.
+The 19 and 20 December runs were at other times and were short too, so no minute of
+the hour is known to be safe. Two changes:
+
+- The job runs every hour, at :10, well after the refreshes seen above began.
+- `latest.*` is filled: a station missing from the new pull keeps its rows from the
+  previous `latest.parquet` if we fetched them within `stale_after` (3 hours). Each row
+  keeps its own `last_update` and `fetched_at`, and the manifest says how many were kept
+  (`rows_from_earlier_pulls`). Dated copies are never filled. If filling fails, the pull
+  is published as it is.
+
+If every hourly pull stops at the same state, later states still go missing. The story
+page then shows its "Partial data" warning; try another minute.
 
 ## Files in the bucket
 
@@ -138,7 +169,7 @@ name is often a person's name. GODL also doesn't cover personal information. So:
 
 - `feeds/udyam-registrations.yaml` has `public: false`, and `pipeline.publish`
   refuses any such feed before making a single request. It can't reach the bucket.
-- The daily job also stops if a feed has more than 200,000 rows (Udyam has 47 million).
+- The job also stops if a feed has more than 200,000 rows (Udyam has 47 million).
 - Air quality (station readings) and mandi prices (market prices) hold no personal
   data, so they are the first feeds to publish.
 
@@ -203,14 +234,15 @@ for most feeds; our history starts with the first run.
 
 ## Cost (estimate)
 
-At one feed a day, every part sits inside a free tier, so we expect about **$0 a
-month**, and well under $1 with all public feeds. These are estimates from list
+Compute sits inside the free tiers; storage and requests cost a few US cents, so we expect
+well under **$1 a month** for both feeds. These are estimates from list
 prices, not checked against a bill:
 
-- Lambda: about 1 minute at 1 GB a day, roughly 2,000 GB-seconds a month (free tier: 400,000).
-- EventBridge Scheduler: 30 invocations a month (free tier: 14 million).
-- S3 storage: under 1 GB a year for air quality, a few US cents a month at most.
-- S3 requests: 6 uploads a day, and downloads at fractions of a cent per thousand.
+- Lambda: about 1 minute at 1 GB per run, roughly 45,000 GB-seconds a month (free tier: 400,000).
+- EventBridge Scheduler: about 750 invocations a month (free tier: 14 million).
+- S3 storage: up to about 8 GB a year for hourly air quality (a full CSV is under 1 MB), roughly
+  $0.20 a month after a year.
+- S3 requests: about 150 uploads a day (2 to 3 US cents a month), and downloads at fractions of a cent per thousand.
 - Downloads (data out to the internet): AWS gives 100 GB a month free across the
   account. Air quality's `latest.csv` is well under 1 MB, so that covers well over
   100,000 downloads a month. After that it's roughly $0.11 per GB from Mumbai.
@@ -218,8 +250,8 @@ prices, not checked against a bill:
 - CloudWatch Logs: a few KB a day.
 - GitHub Actions: free, because the repo is public (standard GitHub-hosted runners).
 
-**Why S3 and not R2 (decided 19 December 2026).** All public feeds together are about
-22,000 rows a day, roughly 1 to 2 GB a year of files, so storage costs next to
+**Why S3 and not R2 (decided 19 December 2026).** All public feeds together are up to
+about 10 GB a year of files, so storage costs next to
 nothing on either. The difference is downloads: S3 gives 100 GB a month free, then
 roughly $0.11 per GB from Mumbai; R2 never charges for downloads. At our size both
 cost about $0, and S3 needs no second provider, no API token and no storage keys.
@@ -234,10 +266,12 @@ where they already look for data. Not needed to run anything.
 
 1. ~~**Does data.gov.in answer from AWS Mumbai?**~~ **Answered 19 December 2026: yes.**
    The first manual run from the Lambda in Mumbai got a reply (see "First real run").
-2. **Hourly air quality?** The feed changes every hour. Hourly runs cost about the
-   same (still free tier). Changing `schedule` to `rate(1 hour)` is enough.
+2. ~~**Hourly air quality?**~~ **Yes, since 25 December 2026** (see "Short pulls").
 3. **Custom domain** (for example `data.tacticalhacker...`) instead of the long S3
    address. Needs CloudFront (or Cloudflare in front) and a domain we own.
-4. **Alerts**: a failed run today only shows in CloudWatch. An alarm on Lambda
-   errors to email would tell us when a feed breaks.
-5. **Which feed next?** Mandi prices (about 18,000 rows, daily) is the obvious second.
+4. ~~**Alerts**~~ The "Check published data" workflow opens a GitHub issue when a
+   published file is older than its feed's `stale_after`. It runs once a day, so a break
+   can take a day to show. An AWS alarm would be faster but needs an email address and
+   more rights for the deploy role.
+5. ~~**Which feed next?**~~ Mandi prices, daily at 21:40 IST. We haven't yet checked that
+   the day's prices are complete by then.

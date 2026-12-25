@@ -1,9 +1,9 @@
 # Build the "Air quality today" story from the newest file in the public bucket and
-# upload the page next to it. No deploy, no Lambda run: invoke the Lambda yourself
-# first if you want fresh data.
+# upload the page next to it. No deploy, no Lambda run: the hourly job keeps the data
+# fresh.
 #
-# Started by hand only: Actions tab > "Build and publish the story" > Run workflow
-# ("Use workflow from" picks the branch whose story code is used).
+# Runs every morning, and by hand: Actions tab > "Build and publish the story" > Run
+# workflow ("Use workflow from" picks the branch whose story code is used).
 #
 # Reading the data needs no AWS access (the bucket's files are public). Uploading
 # the page uses a short-lived OIDC role that can only write under stories/ in the
@@ -11,6 +11,8 @@
 name: Build and publish the story
 
 on:
+  schedule:
+    - cron: "27 3 * * *"   # 08:57 IST
   workflow_dispatch:
 
 permissions:

@@ -3,7 +3,7 @@
 **Who is breathing the worst air right now, and what is causing it?**
 
 This story reads one snapshot of CPCB's real-time air quality feed (the file the
-daily job publishes) and builds a one-page report that answers, in plain words:
+hourly job publishes) and builds a one-page report that answers, in plain words:
 
 1. How many monitoring stations are in each AQI band, from Good to Severe, and what
    share are Poor or worse.
@@ -14,16 +14,17 @@ daily job publishes) and builds a one-page report that answers, in plain words:
    stale stations, values that don't look like index values).
 
 The findings are written by the script from the data, not by hand, so the page
-always says what that day's file says. Nothing is published anywhere: the page
-lands in `publish-output/stories/air-quality-today/`, which git ignores.
+always says what that day's file says. A local run publishes nothing: the page
+lands in `publish-output/stories/air-quality-today/`, which git ignores. The Story workflow builds it every
+morning and uploads it to the public bucket.
 
 ## How to run it
 
 You need the repo's Python setup (README, "Setup"). From the repo root:
 
-### Option A: from the deployed daily job (S3)
+### Option A: from the deployed hourly job (S3)
 
-After you deploy (README, "Deploy the daily job") and the job has run once, the
+After you deploy (README, "Deploy the scheduled jobs") and the job has run once, the
 newest file is at `https://<bucket>.s3.ap-south-1.amazonaws.com/air-quality/latest.parquet`.
 The bucket is public, so no AWS login is needed to read it:
 
@@ -68,7 +69,8 @@ average value. We read the average as that pollutant's **sub-index** on CPCB's
   state, because some city names exist in two states.
 - If a station sent the same pollutant twice, the newest reading wins.
 - A station whose last update is more than 3 hours older than the newest is
-  counted as **stale**.
+  counted as **stale**. The published file can hold readings from the last few hours for
+  stations missing from the newest pull (`docs/design/infra.md`, "Short pulls").
 
 Bands (CPCB): Good 0-50, Satisfactory 51-100, Moderate 101-200, Poor 201-300,
 Very Poor 301-400, Severe 401-500.
@@ -82,7 +84,7 @@ readings above 500, or CO values that look like a concentration in mg/m3. If
 your first real run shows those warnings, tell us and we'll switch the method.
 
 This is a **snapshot**, not CPCB's 24-hour average, so it can differ from CPCB's
-daily AQI bulletin. One day's snapshot can't show trends; once the daily job has
+daily AQI bulletin. One day's snapshot can't show trends; once the job has
 run for a few weeks, the dated copies in the bucket make a "this week vs last
 week" story possible.
 

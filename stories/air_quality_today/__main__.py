@@ -30,7 +30,7 @@ DEFAULT_OUT = REPO_ROOT / "publish-output" / "stories" / "air-quality-today"
 
 
 def bucket_url(bucket: str, region: str = DEFAULT_REGION) -> str:
-    """The newest air-quality Parquet file in the public bucket the daily job writes to."""
+    """The newest air-quality Parquet file in the public bucket the hourly job writes to."""
     return f"https://{bucket}.s3.{region}.amazonaws.com/{FEED}/latest.parquet"
 
 

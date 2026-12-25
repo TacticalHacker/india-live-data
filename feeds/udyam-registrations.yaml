@@ -9,5 +9,5 @@ stale_after: 2d
 natural_key: []
 # Rows hold enterprise names and addresses, and a sole proprietor's business name
 # is often a person's own name. GODL also excludes personal information, so the
-# daily job never publishes this feed. See docs/design/infra.md.
+# scheduled job never publishes this feed. See docs/design/infra.md.
 public: false

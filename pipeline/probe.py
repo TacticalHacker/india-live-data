@@ -1,10 +1,10 @@
-"""M0 probe: measure each data.gov.in feed before building the pipeline.
+"""Probe: measure a data.gov.in feed before scheduling a job for it.
 
 For each feed it reports: whether the API answers, the total row count, the
 declared fields and types, the types the values actually parse as, the
 largest page size that works, response times, and duplicate natural keys in a
-sample page. Raw sample pages are kept as gzipped JSON lines, the same format
-the fetcher will upload later.
+sample page. Raw sample pages are kept as gzipped JSON lines, exactly
+as received.
 """
 from __future__ import annotations
 

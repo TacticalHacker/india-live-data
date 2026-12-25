@@ -1,4 +1,4 @@
-"""Command line: python -m pipeline {check,probe,find,export,publish} ..."""
+"""Command line: python -m pipeline {check,probe,find,export,publish,freshness} ..."""
 from __future__ import annotations
 
 import argparse
@@ -13,8 +13,10 @@ from pathlib import Path
 from .api import DEFAULT_BASE_URL, ApiError, DataGovClient
 from .config import FEEDS_DIR, UUID_RE, Feed, load_feeds
 from .envfile import PLACEHOLDER_VALUES, load_env_file
+from .freshness import check_feed
 from .probe import DEFAULT_PAGE_SIZES, check_reachability, probe_feed, save_results
-from .publish import DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, PublishError, S3Target, publish_feed
+from .publish import (DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, DEFAULT_REGION, PublishError, S3Target,
+                      publish_feed)
 
 KEY_ENV = "DATAGOV_API_KEY"
 
@@ -181,6 +183,21 @@ def cmd_publish(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_freshness(args) -> int:
+    """Are the published files recent? Exit 1 if any feed's latest.json is missing or old."""
+    feeds = load_feeds(Path(args.feeds_dir))
+    unknown = [n for n in args.feeds if n not in feeds]
+    if unknown:
+        sys.exit(f"Unknown feed {', '.join(unknown)}. Known: {', '.join(feeds)}")
+    base = S3Target(bucket=args.bucket, region=args.region).public_base_url
+    good = True
+    for name in args.feeds:
+        ok, detail = check_feed(feeds[name], base)
+        print(f"{'[OK]   ' if ok else '[STALE]'} [{name}]: [{detail}]")
+        good = good and ok
+    return 0 if good else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m pipeline", description=__doc__)
     p.add_argument("--feeds-dir", default=str(FEEDS_DIR))
@@ -218,6 +235,12 @@ def main(argv: list[str] | None = None) -> int:
     pu.add_argument("--upload", action="store_true",
                     help="also upload to S3 (needs DATA_BUCKET and AWS credentials)")
     pu.set_defaults(func=cmd_publish)
+
+    fr = sub.add_parser("freshness", help="check that the published files are recent")
+    fr.add_argument("feeds", nargs="+", help="feed names from feeds/")
+    fr.add_argument("--bucket", default="india-live-data")
+    fr.add_argument("--region", default=DEFAULT_REGION)
+    fr.set_defaults(func=cmd_freshness)
 
     args = p.parse_args(argv)
     # A Windows console may not be able to show every character in a dataset title.
