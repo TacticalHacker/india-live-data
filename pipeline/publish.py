@@ -17,6 +17,7 @@ Steps:
 4. Optionally upload them to S3 twice: a dated copy that is never overwritten,
    and ``latest.*``, the newest data. For a feed with ``fill_by``, latest.* also keeps
    recent rows for places a short pull is missing.
+5. For a feed with a ``natural_key``, add the rows to the day's own file (days.py).
 
 Feeds that can hold personal data (``public: false`` in their YAML) are refused
 here, so they never reach the public bucket.
@@ -34,6 +35,7 @@ import duckdb
 
 from .api import DataGovClient
 from .config import Feed
+from .days import DayFiles
 from .probe import NULL_LIKE, TYPE_CANDIDATES, _qi, write_jsonl_gz
 
 DEFAULT_PAGE_SIZE = 1000
@@ -403,4 +405,8 @@ def publish_feed(client: DataGovClient, feed: Feed, out_dir: Path, *,
                               meta.get("updated_date"), log)
         keys = upload(result, target, s3_client=s3_client)
         log(f"  uploaded [{len(keys)}] files to [s3://{target.bucket}]")
+        if feed.natural_key:
+            day = DayFiles(s3_client, target, log).add(result, feed, out_dir / "day")
+            if day:
+                result.uploaded.append(day)
     return result

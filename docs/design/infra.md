@@ -40,7 +40,9 @@ flowchart LR
    from the last 3 hours (see "Short pulls").
 4. **Store.** Parquet, CSV and a JSON manifest go to the public S3 bucket, twice: a
    dated copy that is never changed, and `latest.*`, which each run replaces.
-5. **Tell the story (anywhere).** `python -m stories.air_quality_today --bucket <bucket>`
+5. **Add to the day's file.** Feeds with a `natural_key` (air quality, mandi prices) also
+   add their rows to `<feed>/days/YYYY-MM-DD.parquet` (see "Day files").
+6. **Tell the story (anywhere).** `python -m stories.air_quality_today --bucket <bucket>`
    downloads `air-quality/latest.parquet` from the public bucket (no AWS login), works
    out the numbers, and writes one self-contained `index.html`. The page has no live
    link to S3: it shows what was true when the script last ran. The hourly job
@@ -54,7 +56,7 @@ flowchart LR
 | Infra tool | **SST v4** (TypeScript config) | One file describes the whole setup. Roshan already used SST for the DCGAN site. The config is TypeScript, but all pipeline code stays Python, so Nikhil never has to touch it. |
 | Account and stage | **AWS account `120221317545`, stage `prod`** | One account just for this project. `sst.config.ts` refuses to deploy with credentials for any other account (the AWS provider's `allowedAccountIds`, plus an early check with a clear message). `prod` is the only long-lived stage; any other stage is for trying things out and stays private. |
 | Region | **AWS ap-south-1 (Mumbai)** | data.gov.in blocks requests from outside India, so the fetcher has to run on an Indian network. GitHub Actions runners are outside India and can't fetch. |
-| Schedule | **Air quality hourly at :10; mandi prices daily at 21:40 IST** (SST `CronV2` with `timezone: Asia/Kolkata`) | Air quality changes every hour, and one run a day kept catching it half filled (see "Short pulls"). Mandi prices are for the current day, so they are fetched in the evening. |
+| Schedule | **Air quality hourly at :10; mandi prices daily at 21:40 IST; states and districts on Mondays at 06:20 and 06:25 IST** (SST `CronV2` with `timezone: Asia/Kolkata`) | Air quality changes every hour, and one run a day kept catching it half filled (see "Short pulls"). Mandi prices are for the current day, so they are fetched in the evening. |
 | Code shape | **Python CLI with a thin Lambda wrapper** | `python -m pipeline publish air-quality` does the work anywhere. `functions/src/ild_functions/daily.py` only reads settings and calls it. Bugs can be reproduced on a laptop. |
 | Processing | **DuckDB** | Already used by the probe. Reads the API's JSON, gives each column a real type (number, date, timestamp, text), turns `NA` into NULL and writes Parquet and CSV, with no pandas. |
 | Output format | **Parquet + CSV + JSON manifest** | Parquet for data tools, CSV (with a UTF-8 BOM) for Excel, manifest for row counts, column types and the credit line. |
@@ -83,6 +85,7 @@ SST's generated names; everything was recreated with these on 20 December 2026.
 |---|---|
 | Lambda (the `airQualityFunction` output) | `india-live-data-prod-air-quality` |
 | Lambda for mandi prices (the `mandiPricesFunction` output) | `india-live-data-prod-mandi-prices` (from the next deploy) |
+| Lambdas for the LGD lists | `india-live-data-prod-lgd-states`, `india-live-data-prod-lgd-districts` (from the next deploy) |
 | S3 bucket (the `bucket` output) | `india-live-data` |
 | API key parameter | `/india-live/prod/data-gov-in-api-key` |
 | Newest air-quality CSV (`publicUrl`) | https://india-live-data.s3.ap-south-1.amazonaws.com/air-quality/latest.csv |
@@ -131,6 +134,17 @@ the hour is known to be safe. Two changes:
 If every hourly pull stops at the same state, later states still go missing. The story
 page then shows its "Partial data" warning; try another minute.
 
+## Day files
+
+`<feed>/days/YYYY-MM-DD.parquet` holds every row seen on one day (the day we fetched it, in
+India), each `natural_key` once. They exist because the trend stories need history, and the
+dated copies can't serve it: their names contain the second of the run, and the public
+can't list the bucket. A day file's address can be worked out from the date.
+
+Each run downloads the day's file, adds its rows and uploads it again. If the download
+fails for any reason other than "no such file", the run leaves the file alone, so an error
+can't wipe a day. The next run that day adds its own rows as usual.
+
 ## Files in the bucket
 
 ```
@@ -139,8 +153,11 @@ air-quality/
   2026/12/18/air-quality-20261218T020000Z.parquet  <- dated copies, never overwritten
   2026/12/18/air-quality-20261218T020000Z.csv
   2026/12/18/air-quality-20261218T020000Z.json
+  days/2026-12-26.parquet                          <- everything seen that day, updated by each run
 stories/
-  air-quality-today/index.html  story.md  summary.json   <- the story page (Story workflow)
+  air-quality-today/index.html  story.md  summary.json   <- the story pages (Story workflow)
+  air-quality-week/index.html   summary.json
+  mandi-prices-month/index.html summary.json
 ```
 
 Dated copies are uploaded first and `latest.*` last, so `latest` never points at
@@ -235,14 +252,14 @@ for most feeds; our history starts with the first run.
 ## Cost (estimate)
 
 Compute sits inside the free tiers; storage and requests cost a few US cents, so we expect
-well under **$1 a month** for both feeds. These are estimates from list
+well under **$1 a month** for all four feeds. These are estimates from list
 prices, not checked against a bill:
 
 - Lambda: about 1 minute at 1 GB per run, roughly 45,000 GB-seconds a month (free tier: 400,000).
-- EventBridge Scheduler: about 750 invocations a month (free tier: 14 million).
+- EventBridge Scheduler: about 760 invocations a month (free tier: 14 million).
 - S3 storage: up to about 8 GB a year for hourly air quality (a full CSV is under 1 MB), roughly
   $0.20 a month after a year.
-- S3 requests: about 150 uploads a day (2 to 3 US cents a month), and downloads at fractions of a cent per thousand.
+- S3 requests: about 180 uploads a day (2 to 3 US cents a month), and downloads at fractions of a cent per thousand.
 - Downloads (data out to the internet): AWS gives 100 GB a month free across the
   account. Air quality's `latest.csv` is well under 1 MB, so that covers well over
   100,000 downloads a month. After that it's roughly $0.11 per GB from Mumbai.
@@ -274,4 +291,5 @@ where they already look for data. Not needed to run anything.
    can take a day to show. An AWS alarm would be faster but needs an email address and
    more rights for the deploy role.
 5. ~~**Which feed next?**~~ Mandi prices, daily at 21:40 IST. We haven't yet checked that
-   the day's prices are complete by then.
+   the day's prices are complete by then. The LGD lists of states and districts are
+   published weekly. Udyam stays private.

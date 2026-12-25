@@ -1,12 +1,12 @@
 # GitHub Actions: one-time AWS and GitHub setup
 
 There are two workflows that use AWS. Deploy is started by hand from the Actions tab;
-the story also runs every morning:
+the stories also run every morning:
 
 | Workflow | File | What it does | GitHub environment | AWS role |
 |---|---|---|---|---|
 | **Deploy** | `.github/workflows/deploy.yml` | the tests, then `sst deploy --stage prod` | `prod` | `india-live-data-github-deploy` |
-| **Build and publish the story** | `.github/workflows/story.yml` | reads `air-quality/latest.parquet` from the public bucket, builds the story, uploads `index.html`, `story.md` and `summary.json` to `stories/air-quality-today/` | `story` | `india-live-data-github-story` |
+| **Build and publish the stories** | `.github/workflows/story.yml` | reads the published files from the public bucket, builds every story, uploads the pages to `stories/<story>/` | `story` | `india-live-data-github-story` |
 
 Neither runs the Lambdas: they run on their own schedule, or you invoke one yourself (AWS
 console, test event `{"feed": "air-quality"}`).
@@ -97,9 +97,9 @@ are needed.
    outputs (bucket, Lambda name).
 2. Wait for the next hourly run, or invoke the air-quality Lambda yourself with
    `{"feed": "air-quality"}`.
-3. Actions > **Build and publish the story** > Run workflow. The run summary shows the
-   page address,
-   `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`,
-   and the page's data checks (for example a "Partial data" warning).
+3. Actions > **Build and publish the stories** > Run workflow. The run summary shows each
+   page's address,
+   `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/<story>/index.html`,
+   and the data checks (for example a "Partial data" warning).
 
 Each workflow runs one at a time: a second run waits for the first.

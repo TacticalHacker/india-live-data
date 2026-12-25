@@ -23,6 +23,11 @@ from tests.test_probe import AQ, KEY, ROOT, make_api, make_client
 FIXED = datetime(2026, 12, 18, 2, 0, 0, tzinfo=timezone.utc)
 
 
+class S3Missing(Exception):
+    """Looks like the ClientError boto3 raises for a file that isn't there."""
+    response = {"Error": {"Code": "404"}}
+
+
 class FakeS3:
     def __init__(self):
         self.uploads: list[tuple[str, str, str, dict]] = []
@@ -35,7 +40,7 @@ class FakeS3:
 
     def download_file(self, bucket, key, filename):
         if key not in self.objects:
-            raise FileNotFoundError(key)
+            raise S3Missing(key)
         Path(filename).write_bytes(self.objects[key])
 
 
@@ -136,7 +141,8 @@ def test_publish_feed_end_to_end(tmp_path):
     result = publish_feed(make_client(api), air_quality(), tmp_path, target=TARGET,
                           s3_client=s3, now=lambda: FIXED)
     assert result.rows == 2400
-    assert len(result.uploaded) == 6
+    assert len(result.uploaded) == 7                # 3 dated, 3 latest, 1 day file
+    assert result.uploaded[-1] == "air-quality/days/2026-12-18.parquet"
 
 
 def test_publish_refuses_a_feed_marked_not_public(tmp_path):
@@ -185,7 +191,7 @@ def test_lambda_handler_runs_one_feed(tmp_path, monkeypatch):
     monkeypatch.setattr(daily.DataGovClient, "_wait_turn", lambda self: None)
 
     summary = daily.handler({"feed": "air-quality"}, None)
-    assert summary["rows"] == 2400 and len(summary["uploaded"]) == 6
+    assert summary["rows"] == 2400 and len(summary["uploaded"]) == 7
     assert list(tmp_path.iterdir()) == []     # the /tmp work folder is cleaned up
 
 
@@ -380,6 +386,45 @@ def test_a_broken_earlier_file_never_blocks_the_publish(tmp_path):
     assert any("not filled" in m for m in b.logs)
 
 
+# --- day files ------------------------------------------------------------------------
+
+def test_the_day_file_gathers_every_pull_once(tmp_path):
+    b = Bucket(tmp_path)
+    b.pull(2, [_reading("A", "10"), _reading("B", "20")])
+    b.pull(3, [_reading("A", "11")])                 # same station and time: replaces A
+    b.pull(4, [{**_reading("A", "12"), "last_update": "18-12-2026 09:00:00"}])   # a new hour
+    path = tmp_path / "day.parquet"
+    path.write_bytes(b.s3.objects["air-quality/days/2026-12-18.parquet"])
+    rows = duckdb.connect().execute("SELECT station, avg_value FROM read_parquet(?) ORDER BY 1, 2",
+                                    [str(path)]).fetchall()
+    assert rows == [("A", 11), ("A", 12), ("B", 20)]
+
+
+def test_the_day_is_the_day_in_india(tmp_path):
+    b = Bucket(tmp_path)
+    b.pull(19, [_reading("A", "10")])                # 19:00 UTC is 00:30 the next day
+    assert "air-quality/days/2026-12-19.parquet" in b.s3.objects
+
+
+@pytest.mark.parametrize("broken", ["download", "merge"])
+def test_a_day_file_we_cannot_read_is_left_alone(tmp_path, broken):
+    b = Bucket(tmp_path)
+    key = "air-quality/days/2026-12-18.parquet"
+    b.s3.objects[key] = b"not parquet"
+    if broken == "download":
+        real = b.s3.download_file
+
+        def flaky(bucket, k, filename):
+            if k == key:
+                raise ConnectionError("network")
+            real(bucket, k, filename)
+        b.s3.download_file = flaky
+    result = b.pull(3, [_reading("A", "11")])
+    assert b.s3.objects[key] == b"not parquet"       # a day of data is never overwritten blindly
+    assert len(result.uploaded) == 6 and b.latest() == {"A": 11}
+    assert any("not updated" in m for m in b.logs)
+
+
 # --- freshness ------------------------------------------------------------------------
 
 class _Web:
@@ -414,6 +459,6 @@ def test_every_scheduled_feed_is_public_and_checked_for_freshness():
     config = (ROOT / "sst.config.ts").read_text(encoding="utf-8")
     scheduled = re.findall(r'^      feed: "([a-z-]+)"', config, re.M)
     checked = (ROOT / ".github/workflows/freshness.yml").read_text(encoding="utf-8")
-    assert scheduled == ["air-quality", "mandi-prices"]
+    assert scheduled == ["air-quality", "mandi-prices", "lgd-states", "lgd-districts"]
     for name in scheduled:
         assert load_feeds()[name].public and name in checked

@@ -1,7 +1,8 @@
 # india-live-data
 
 Python pipeline that pulls open data from api.data.gov.in and publishes it as plain
-files in a public S3 bucket: air quality hourly, mandi prices daily. A probe
+files in a public S3 bucket: air quality hourly, mandi prices daily, state and district
+lists weekly. A probe
 (`python -m pipeline check|probe|find|export`) measures each feed in `feeds/*.yaml`
 and saves samples under `probe-output/`.
 
@@ -13,7 +14,8 @@ and saves samples under `probe-output/`.
 - Feeds with `public: false` (Udyam) must never be published
 - Feeds: one YAML per feed in `feeds/`
 - Data stories: `stories/<name>/` read published files and write a page to `publish-output/stories/`
-  (`python -m stories.air_quality_today`); findings come from the data, never hand-written
+  (`python -m stories.air_quality_today`); trend stories share `stories/trends.py` and read the
+  day files that `pipeline/days.py` keeps; findings come from the data, never hand-written
 - Tests: `python -m pytest -q` (fake API, synthetic samples in `tests/samples/`, no key or network)
 - The API key lives in `.env` (`DATAGOV_API_KEY`). Never print, log, commit or paste it.
 

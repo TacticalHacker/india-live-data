@@ -80,6 +80,8 @@ export default $config({
       scheduleGroup: prefix,
       airQuality: `${prefix}-air-quality`,
       mandiPrices: `${prefix}-mandi-prices`,
+      lgdStates: `${prefix}-lgd-states`,
+      lgdDistricts: `${prefix}-lgd-districts`,
     };
 
     // --- Secret: the data.gov.in key in Parameter Store ------------------------------
@@ -166,6 +168,20 @@ export default $config({
       name: names.mandiPrices,
       schedule: "cron(40 21 * * ? *)", // 21:40 every day
       timeout: "15 minutes",
+    });
+
+    // The government's lists of states and districts: tiny, and they rarely change.
+    feedJob("LgdStatesWeekly", {
+      feed: "lgd-states",
+      name: names.lgdStates,
+      schedule: "cron(20 6 ? * MON *)", // 06:20 every Monday
+      timeout: "5 minutes",
+    });
+    feedJob("LgdDistrictsWeekly", {
+      feed: "lgd-districts",
+      name: names.lgdDistricts,
+      schedule: "cron(25 6 ? * MON *)", // 06:25 every Monday
+      timeout: "5 minutes",
     });
 
     return {

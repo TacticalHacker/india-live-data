@@ -1,14 +1,14 @@
-# Build the "Air quality today" story from the newest file in the public bucket and
-# upload the page next to it. No deploy, no Lambda run: the hourly job keeps the data
+# Build the data stories from the files in the public bucket and upload the pages next
+# to them. No deploy, no Lambda run: the hourly job keeps the data
 # fresh.
 #
-# Runs every morning, and by hand: Actions tab > "Build and publish the story" > Run
+# Runs every morning, and by hand: Actions tab > "Build and publish the stories" > Run
 # workflow ("Use workflow from" picks the branch whose story code is used).
 #
 # Reading the data needs no AWS access (the bucket's files are public). Uploading
 # the page uses a short-lived OIDC role that can only write under stories/ in the
 # bucket, trusted only for this repo's "story" environment.
-name: Build and publish the story
+name: Build and publish the stories
 
 on:
   schedule:
@@ -26,8 +26,7 @@ concurrency:
 env:
   AWS_REGION: ap-south-1
   AWS_ACCOUNT_ID: "120221317545"
-  STORY_KEY: stories/air-quality-today
-  OUT: publish-output/stories/air-quality-today
+  OUT: publish-output/stories
 
 jobs:
   story:
@@ -52,10 +51,12 @@ jobs:
             exit 1
           fi
 
-      - name: Build the story from the bucket
+      - name: Build the stories from the bucket
         run: |
           python -m pip install -r requirements.txt
           python -m stories.air_quality_today --bucket "$BUCKET" --region "$AWS_REGION"
+          python -m stories.air_quality_week --bucket "$BUCKET" --region "$AWS_REGION"
+          python -m stories.mandi_prices_month --bucket "$BUCKET" --region "$AWS_REGION"
 
       - name: Sign in to AWS (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
@@ -72,30 +73,33 @@ jobs:
             exit 1
           fi
 
-      - name: Upload the page
-        id: publish
+      - name: Upload the pages
         run: |
-          cache="public, max-age=300"
-          aws s3 cp "$OUT/index.html" "s3://$BUCKET/$STORY_KEY/index.html" \
-            --content-type "text/html; charset=utf-8" --cache-control "$cache"
-          aws s3 cp "$OUT/story.md" "s3://$BUCKET/$STORY_KEY/story.md" \
-            --content-type "text/markdown; charset=utf-8" --cache-control "$cache"
-          aws s3 cp "$OUT/summary.json" "s3://$BUCKET/$STORY_KEY/summary.json" \
-            --content-type "application/json; charset=utf-8" --cache-control "$cache"
-          echo "url=https://$BUCKET.s3.$AWS_REGION.amazonaws.com/$STORY_KEY/index.html" >> "$GITHUB_OUTPUT"
+          upload() {  # file, content type
+            [ -f "$OUT/$1" ] || return 0   # only "Air quality today" has a story.md
+            aws s3 cp "$OUT/$1" "s3://$BUCKET/stories/$1" \
+              --content-type "$2; charset=utf-8" --cache-control "public, max-age=300"
+          }
+          for story in $(ls "$OUT"); do
+            upload "$story/index.html" text/html
+            upload "$story/story.md" text/markdown
+            upload "$story/summary.json" application/json
+          done
 
       - name: Summary
-        env:
-          URL: ${{ steps.publish.outputs.url }}
         run: |
+          base="https://$BUCKET.s3.$AWS_REGION.amazonaws.com/stories"
+          today="$OUT/air-quality-today/summary.json"
           {
-            echo "## Air quality story published"
+            echo "## Stories published"
             echo
-            echo "Page: $URL"
+            for story in $(ls "$OUT"); do echo "- $base/$story/index.html"; done
             echo
-            jq -r '"Stations with an AQI: \(.stations_with_aqi) of \(.stations), in \(.states) states. Newest reading: \(.newest_update)."' "$OUT/summary.json"
+            jq -r '"Air quality today: \(.stations_with_aqi) of \(.stations) stations with an AQI, in \(.states) states. Newest reading: \(.newest_update)."' "$today"
+            jq -r '.checks[] | "- " + .' "$today"
             echo
-            echo '### Checks on this snapshot'
-            jq -r 'if (.checks | length) == 0 then "- Nothing unusual found." else .checks[] | "- " + . end' "$OUT/summary.json"
+            for story in air-quality-week mandi-prices-month; do
+              jq -r --arg s "$story" '"**\($s)**: " + (.waiting // .points[0])' "$OUT/$story/summary.json"
+              echo
+            done
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "Story page: [$URL]"
