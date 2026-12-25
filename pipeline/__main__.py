@@ -25,7 +25,7 @@ def _client(args, need_key: bool) -> DataGovClient:
         key = ""
     if need_key and not key:
         sys.exit(f"{KEY_ENV} is not set. Copy .env.example to .env and put your key in it "
-                 "(see README.md, 'Set your API key').")
+                 "(see README.md, 'Get an API key').")
     base = os.environ.get("DATAGOV_BASE_URL", DEFAULT_BASE_URL)
     return DataGovClient(key or None, base_url=base, min_interval=args.interval,
                          log=lambda m: print(m, flush=True))
@@ -53,7 +53,10 @@ def cmd_probe(args) -> int:
     selected: list[Feed] = []
     for name in args.feeds or []:
         if UUID_RE.match(name):
-            selected.append(Feed(name=f"adhoc-{name[:8]}", title="", resource_id=name))
+            # We don't know what an unlisted resource holds, so treat it as not public:
+            # its report leaves out example values.
+            selected.append(Feed(name=f"adhoc-{name[:8]}", title="", resource_id=name,
+                                 public=False))
         elif name in feeds:
             selected.append(feeds[name])
         else:
@@ -104,6 +107,20 @@ def cmd_find(args) -> int:
     return 0
 
 
+def _excel_safe(value):
+    """Stop Excel running a feed value as a formula: put ' before text starting = + - @.
+
+    Plain numbers such as -5 or +91 stay as they are.
+    """
+    if not isinstance(value, str) or len(value) < 2 or value[0] not in "=+-@\t\r":
+        return value
+    try:
+        float(value)
+        return value
+    except ValueError:
+        return "'" + value
+
+
 def cmd_export(args) -> int:
     """Write the newest saved sample of each feed as a CSV that Excel opens."""
     root = Path(args.out)
@@ -127,7 +144,7 @@ def cmd_export(args) -> int:
         with open(target, "w", encoding="utf-8-sig", newline="") as fh:
             writer = csv.DictWriter(fh, fieldnames=columns)
             writer.writeheader()
-            writer.writerows(rows)
+            writer.writerows({k: _excel_safe(v) for k, v in row.items()} for row in rows)
         print(f"[{target}]  [{len(rows)}] rows, from run [{path.parents[2].name}]")
     if "udyam-registrations" in newest:
         print("\nudyam-registrations.csv holds enterprise names and addresses: keep it private.")

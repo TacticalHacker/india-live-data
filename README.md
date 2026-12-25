@@ -133,6 +133,8 @@ issue or pull request.
 - `find`: searches the data.gov.in catalogue by title words.
 - `export`: writes the newest saved sample of each feed to
   `probe-output/csv/<feed>.csv`, which Excel opens. No key or network needed.
+  Text that Excel would run as a formula (starting with `=`, `+`, `-` or `@`) gets
+  a `'` in front.
 - `publish`: downloads whole feeds and writes `<feed>.parquet`, `<feed>.csv` and
   `<feed>.json` (row count, column types, credit line) under `publish-output/`.
   Add `--upload` to copy them to the public S3 bucket. This is the daily job; the
@@ -297,6 +299,7 @@ See [stories/README.md](stories/README.md).
 
 The tests use synthetic sample responses in `tests/samples/`, built from the
 documented field lists, and a fake API, so they need no key and no network.
+GitHub runs them on every pull request (`.github/workflows/tests.yml`).
 
 ## Personal data
 
@@ -306,8 +309,10 @@ name. For now we only flag it, we don't block on it:
 
 - Keep real rows under `probe-output/` (git-ignored). Never commit them or
   paste them into an issue or pull request; tests use synthetic data.
-- `report.md` shows one example value per column, so for Udyam it can show a
-  real name or address. Check it before you share it.
+- `report.md`, `report.json` and `probe.duckdb` keep one example value per column,
+  except for feeds marked `public: false` (Udyam) and resource ids not in `feeds/`.
+  Files from probe runs before 25 December 2026 can still hold a real Udyam name or
+  address: check them before you share them, or delete them.
 - Claude Code flags personal data with a one-line `PI flag:` note when a
   change touches it. The rule is in `CLAUDE.md` and the
   `.claude/skills/personal-data-flag` skill.
