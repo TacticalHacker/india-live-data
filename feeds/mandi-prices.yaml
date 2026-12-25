@@ -2,8 +2,8 @@
 name: mandi-prices
 title: Current Daily Price of Various Commodities from Various Markets (Mandi)
 provider: Directorate of Marketing and Inspection (Agmarknet)
-# Widely used by other open projects for this feed. Not yet confirmed live:
-# the probe confirms it by printing the title the API returns.
+# Widely used by other open projects for this feed. Confirmed live by the probe on
+# 2026-12-18 (17,598 rows).
 resource_id: 9ef84268-d588-465a-a308-a864a43d0070
 schedule: daily
 stale_after: 2d

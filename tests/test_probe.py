@@ -3,13 +3,13 @@ from __future__ import annotations
 import gzip
 import json
 import os
-import socket
 import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import duckdb
 import pytest
 import requests
 
@@ -190,6 +190,20 @@ def test_reports_are_written_without_the_key(tmp_path):
     assert (tmp_path / "probe.duckdb").exists()
 
 
+@pytest.mark.parametrize("public", [True, False])
+def test_examples_are_kept_only_for_public_feeds(tmp_path, public):
+    f = Feed(name="some-feed", title="", resource_id=AQ, public=public)
+    res = probe_feed(make_client(make_api()), f, tmp_path / "run", log=lambda m: None)
+    station = load_sample("air-quality")["records"][0]["station"]
+    md, js = save_results(tmp_path / "run", [res], "run")
+    con = duckdb.connect(str(tmp_path / "probe.duckdb"), read_only=True)
+    stored = con.execute("SELECT result::VARCHAR FROM probe_runs").fetchone()[0]
+    con.close()
+    for text in (md.read_text(encoding="utf-8"), js.read_text(encoding="utf-8"), stored):
+        assert (station in text) is public
+    assert ("Example values left out" in md.read_text(encoding="utf-8")) is not public
+
+
 def test_check_reachability_without_key():
     rows = check_reachability(make_client(make_api(), key=None), feed("air-quality"))
     assert rows[0]["ok"] is True and rows[1]["ok"] is None
@@ -358,6 +372,17 @@ def test_export_writes_the_newest_sample_of_each_feed(tmp_path, capsys):
     aq = (tmp_path / "csv" / "air-quality.csv").read_text(encoding="utf-8-sig").splitlines()
     assert aq == ["city,avg", "Arrah,199", "पटना,"]
     assert (tmp_path / "csv" / "lgd-states.csv").exists()
+
+
+def test_export_stops_excel_running_values_as_formulas(tmp_path):
+    from pipeline.__main__ import main
+
+    path = tmp_path / "20261218-100000" / "raw" / "mandi-prices" / "sample.jsonl.gz"
+    write_jsonl_gz(path, [{"a": "=1+1", "b": "@SUM(A1)", "c": "-5.5", "d": "+x", "e": "-",
+                           "f": -3, "g": "Onion"}])
+    assert main(["export", "--out", str(tmp_path)]) == 0
+    text = (tmp_path / "csv" / "mandi-prices.csv").read_text(encoding="utf-8-sig")
+    assert text.splitlines()[1] == "'=1+1,'@SUM(A1),-5.5,'+x,-,-3,Onion"
 
 
 def test_export_without_samples_says_to_probe_first(tmp_path, capsys):

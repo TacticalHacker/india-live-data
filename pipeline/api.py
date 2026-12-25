@@ -185,10 +185,11 @@ class DataGovClient:
                 else:
                     try:
                         data = json.loads(body)
-                    except ValueError:
+                    except ValueError as exc:
                         # An HTML page instead of JSON is often a block or maintenance page.
                         raise ApiError("not_json", "Answer was not JSON: " + _snippet(body),
-                                       status=resp.status_code, attempts=attempt, elapsed=elapsed)
+                                       status=resp.status_code, attempts=attempt,
+                                       elapsed=elapsed) from exc
                     if not isinstance(data, dict):
                         raise ApiError("api_error", "Unexpected JSON shape",
                                        status=resp.status_code, attempts=attempt, elapsed=elapsed)

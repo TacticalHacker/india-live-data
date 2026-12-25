@@ -58,8 +58,13 @@ def _qi(name: str) -> str:
 
 
 def profile_sample(path: Path, natural_key: list[str],
-                   declared: dict[str, str] | None = None) -> dict[str, Any]:
-    """Use DuckDB to profile a saved sample page (jsonl.gz)."""
+                   declared: dict[str, str] | None = None,
+                   keep_examples: bool = True) -> dict[str, Any]:
+    """Use DuckDB to profile a saved sample page (jsonl.gz).
+
+    ``keep_examples=False`` leaves out the one real value per column, for feeds that
+    can hold personal data: the profile ends up in reports people share.
+    """
     declared = declared or {}
     columns: list[str] = []
     with gzip.open(path, "rt", encoding="utf-8") as fh:
@@ -86,7 +91,8 @@ def profile_sample(path: Path, natural_key: list[str],
                 f"AND lower(trim({q})) NOT IN ({nulls_sql})")
         filled, distinct = con.execute(
             f"SELECT count(*), count(DISTINCT v) FROM ({base})").fetchone()
-        example = con.execute(f"SELECT v FROM ({base}) LIMIT 1").fetchone()
+        example = (con.execute(f"SELECT v FROM ({base}) LIMIT 1").fetchone()
+                   if keep_examples else None)
         suggested = "VARCHAR"
         if filled:
             for type_name, expr in TYPE_CANDIDATES:
@@ -225,7 +231,9 @@ def probe_feed(client: DataGovClient, feed: Feed, out_dir: Path,
         write_jsonl_gz(sample_path, best_records)
         res["sample_file"] = str(sample_path)
         declared = {f["id"]: f["type"] for f in declared_fields if f.get("id")}
-        prof = profile_sample(sample_path, feed.natural_key, declared)
+        prof = profile_sample(sample_path, feed.natural_key, declared,
+                              keep_examples=feed.public)
+        res["examples_left_out"] = not feed.public
         res["sample_rows"] = prof["rows"]
         res["columns"] = prof["columns"]
         res["duplicate_keys_in_sample"] = prof["duplicate_keys"]
@@ -330,6 +338,8 @@ def render_markdown(results: list[dict[str, Any]], run_id: str) -> str:
             lines.append(f"- Declared but not in records: {', '.join(r['declared_not_in_records'])}")
         if r.get("in_records_not_declared"):
             lines.append(f"- In records but not declared: {', '.join(r['in_records_not_declared'])}")
+        if r.get("examples_left_out"):
+            lines.append("- Example values left out: this feed can hold personal data")
         if r.get("columns"):
             lines += ["", "| Field | Declared type | Values parse as | Empty/NA | Distinct | Example |",
                       "|---|---|---|---|---|---|"]
