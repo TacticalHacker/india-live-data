@@ -42,28 +42,28 @@ code { font-size:.9em; }
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
 <rect class="zone" x="300" y="40" width="540" height="430" rx="12"/><text class="z" x="316" y="64">AWS Mumbai (ap-south-1)</text><rect class="zone" x="300" y="530" width="840" height="126" rx="12"/><text class="z" x="316" y="554">GitHub Actions</text>
 <rect class="box" x="20" y="220" width="180" height="80" rx="8"/><text class="t" x="34" y="246">api.data.gov.in</text><text class="s" x="34" y="266">Answers Indian</text><text class="s" x="34" y="284">networks only</text>
-<rect class="box" x="330" y="84" width="200" height="72" rx="8"/><text class="t" x="344" y="110">Scheduler</text><text class="s" x="344" y="130">Air quality: hourly, :10</text><text class="s" x="344" y="148">Mandi: 21:40 IST</text>
+<rect class="box" x="330" y="84" width="200" height="72" rx="8"/><text class="t" x="344" y="110">Scheduler</text><text class="s" x="344" y="130">Air quality: hourly, :10</text><text class="s" x="344" y="148">Others: daily or weekly</text>
 <rect class="box" x="610" y="84" width="200" height="72" rx="8"/><text class="t" x="624" y="110">Parameter Store</text><text class="s" x="624" y="130">data.gov.in API key,</text><text class="s" x="624" y="148">encrypted</text>
 <rect class="box key" x="330" y="220" width="200" height="80" rx="8"/><text class="t" x="344" y="246">Lambda, one per feed</text><text class="s" x="344" y="266">Fetch, tidy, fill gaps,</text><text class="s" x="344" y="284">write Parquet and CSV</text>
-<rect class="box" x="610" y="220" width="200" height="200" rx="8"/><text class="t" x="624" y="246">Public S3 bucket</text><text class="s" x="624" y="266">Dated copies:</text><text class="s" x="624" y="284">exactly one pull each</text><text class="s" x="624" y="302"></text><text class="s" x="624" y="320">latest.*:</text><text class="s" x="624" y="338">newest data, gaps filled</text><text class="s" x="624" y="356"></text><text class="s" x="624" y="374">stories/: the web page</text>
+<rect class="box" x="610" y="220" width="200" height="200" rx="8"/><text class="t" x="624" y="246">Public S3 bucket</text><text class="s" x="624" y="266">Dated copies:</text><text class="s" x="624" y="284">exactly one pull each</text><text class="s" x="624" y="354">days/: all of one day</text><text class="s" x="624" y="310">latest.*:</text><text class="s" x="624" y="328">newest data, gaps filled</text><text class="s" x="624" y="380">stories/: the web pages</text>
 <rect class="box" x="950" y="220" width="180" height="80" rx="8"/><text class="t" x="964" y="246">Anyone</text><text class="s" x="964" y="266">Excel, DuckDB, pandas,</text><text class="s" x="964" y="284">browser</text>
 <rect class="box" x="20" y="366" width="180" height="72" rx="8"/><text class="t" x="34" y="392">Laptop in India</text><text class="s" x="34" y="412">Probe new feeds,</text><text class="s" x="34" y="430">run big backfills</text>
 <rect class="box" x="330" y="568" width="200" height="72" rx="8"/><text class="t" x="344" y="594">Deploy</text><text class="s" x="344" y="614">Started by hand,</text><text class="s" x="344" y="632">runs the tests first</text>
-<rect class="box" x="610" y="568" width="200" height="72" rx="8"/><text class="t" x="624" y="594">Story</text><text class="s" x="624" y="614">Every morning,</text><text class="s" x="624" y="632">about 09:00 IST</text>
+<rect class="box" x="610" y="568" width="200" height="72" rx="8"/><text class="t" x="624" y="594">Stories</text><text class="s" x="624" y="614">Every morning,</text><text class="s" x="624" y="632">about 09:00 IST</text>
 <rect class="box" x="950" y="568" width="180" height="72" rx="8"/><text class="t" x="964" y="594">Freshness check</text><text class="s" x="964" y="614">Every morning; opens</text><text class="s" x="964" y="632">an issue if data is old</text>
 <path class="a " d="M200 260H326" marker-end="url(#arrow)"/><text class="l" x="212" y="250" text-anchor="start">JSON pages</text>
 <path class="a " d="M370 156V216" marker-end="url(#arrow)"/><text class="l" x="378" y="190" text-anchor="start">starts</text>
 <path class="a " d="M710 156V188H470V216" marker-end="url(#arrow)"/><text class="l" x="590" y="181" text-anchor="middle">API key</text>
 <path class="a " d="M530 244H606" marker-end="url(#arrow)"/><text class="l" x="568" y="236" text-anchor="middle">writes</text>
-<path class="a d" d="M610 284H534" marker-end="url(#arrow)"/><text class="l" x="570" y="302" text-anchor="middle">last file</text>
+<path class="a d" d="M610 284H534" marker-end="url(#arrow)"/><text class="l" x="570" y="302" text-anchor="middle">old files</text>
 <path class="a " d="M810 260H946" marker-end="url(#arrow)"/><text class="l" x="893" y="250" text-anchor="middle">downloads</text>
 <path class="a " d="M200 402H606" marker-end="url(#arrow)"/><text class="l" x="400" y="392" text-anchor="middle">publish --upload</text>
 <path class="a " d="M430 568V474" marker-end="url(#arrow)"/><text class="l" x="440" y="508" text-anchor="start">sst deploy</text>
-<path class="a " d="M670 568V424" marker-end="url(#arrow)"/><text class="l" x="662" y="508" text-anchor="end">page</text>
-<path class="a " d="M750 420V564" marker-end="url(#arrow)"/><text class="l" x="760" y="508" text-anchor="start">latest.parquet</text>
+<path class="a " d="M670 568V424" marker-end="url(#arrow)"/><text class="l" x="662" y="508" text-anchor="end">pages</text>
+<path class="a " d="M750 420V564" marker-end="url(#arrow)"/><text class="l" x="760" y="508" text-anchor="start">latest, days/</text>
 <path class="a " d="M810 380H1040V564" marker-end="url(#arrow)"/><text class="l" x="1050" y="440" text-anchor="start">latest.json</text>
 </svg></div>
-<figcaption>Arrows point the way data moves. The Lambda (green outline) does the work; everything after it reads only the public bucket. The dashed arrow is used for air quality only.</figcaption>
+<figcaption>Arrows point the way data moves. The Lambda (green outline) does the work; everything after it reads only the public bucket. The dashed arrow is the Lambda reading earlier files back, to fill gaps and to add to the day's file.</figcaption>
 </figure>
 
 <h2>What one run does</h2>
@@ -73,6 +73,7 @@ code { font-size:.9em; }
 <li><b>Tidy.</b> DuckDB gives each column a type, turns "NA" into empty and adds <code>fetched_at</code>.</li>
 <li><b>Fill gaps (air quality).</b> data.gov.in refills this feed state by state, so a pull can miss whole states. <code>latest.*</code> keeps rows fetched in the last 3 hours for the missing stations.</li>
 <li><b>Publish.</b> Parquet, CSV and a JSON manifest go up as a dated copy first, then as <code>latest.*</code>.</li>
+<li><b>Add to the day (air quality, mandi prices).</b> The rows join that day's file, such as <code>days/2027-01-15.parquet</code>. The trend stories compare these.</li>
 </ol>
 
 <h2>What runs when</h2>
@@ -81,7 +82,8 @@ code { font-size:.9em; }
 <tbody>
 <tr><td>Air quality</td><td>Every hour, 10 past</td><td>AWS Lambda</td><td><code>pipeline/publish.py</code></td></tr>
 <tr><td>Mandi prices</td><td>Every day, 21:40 IST</td><td>AWS Lambda</td><td><code>pipeline/publish.py</code></td></tr>
-<tr><td>Story page</td><td>Every day, about 09:00 IST</td><td>GitHub Actions</td><td><code>stories/air_quality_today/</code></td></tr>
+<tr><td>States and districts</td><td>Mondays, about 06:20 IST</td><td>AWS Lambda</td><td><code>pipeline/publish.py</code></td></tr>
+<tr><td>Story pages: air today, air this week, mandi prices this month</td><td>Every day, about 09:00 IST</td><td>GitHub Actions</td><td><code>stories/</code></td></tr>
 <tr><td>Freshness check</td><td>Every day, about 09:50 IST</td><td>GitHub Actions</td><td><code>pipeline/freshness.py</code></td></tr>
 <tr><td>Tests</td><td>Every pull request, and after a merge</td><td>GitHub Actions</td><td><code>tests/</code></td></tr>
 <tr><td>Deploy</td><td>By hand, from <code>main</code></td><td>GitHub Actions</td><td><code>sst.config.ts</code></td></tr>

@@ -21,10 +21,17 @@ month?" or "which city's air got worse this week?"
 |---|---|---|
 | Air quality (CPCB) | every hour | [CSV](https://india-live-data.s3.ap-south-1.amazonaws.com/air-quality/latest.csv), [Parquet](https://india-live-data.s3.ap-south-1.amazonaws.com/air-quality/latest.parquet), [details](https://india-live-data.s3.ap-south-1.amazonaws.com/air-quality/latest.json) |
 | Mandi prices (Agmarknet) | every evening, 21:40 IST | [CSV](https://india-live-data.s3.ap-south-1.amazonaws.com/mandi-prices/latest.csv), [Parquet](https://india-live-data.s3.ap-south-1.amazonaws.com/mandi-prices/latest.parquet), [details](https://india-live-data.s3.ap-south-1.amazonaws.com/mandi-prices/latest.json) |
+| States and districts (LGD) | every Monday morning | States: [CSV](https://india-live-data.s3.ap-south-1.amazonaws.com/lgd-states/latest.csv), [Parquet](https://india-live-data.s3.ap-south-1.amazonaws.com/lgd-states/latest.parquet), [details](https://india-live-data.s3.ap-south-1.amazonaws.com/lgd-states/latest.json). Districts: [CSV](https://india-live-data.s3.ap-south-1.amazonaws.com/lgd-districts/latest.csv), [Parquet](https://india-live-data.s3.ap-south-1.amazonaws.com/lgd-districts/latest.parquet), [details](https://india-live-data.s3.ap-south-1.amazonaws.com/lgd-districts/latest.json) |
 | Story: [Air quality today](stories/air_quality_today/README.md) | every morning, about 09:00 IST | [Page](https://india-live-data.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html) |
+| Story: [Which city's air got worse this week?](stories/air_quality_week/README.md) | every morning, about 09:00 IST | [Page](https://india-live-data.s3.ap-south-1.amazonaws.com/stories/air-quality-week/index.html) |
+| Story: [How did mandi prices move this month?](stories/mandi_prices_month/README.md) | every morning, about 09:00 IST | [Page](https://india-live-data.s3.ap-south-1.amazonaws.com/stories/mandi-prices-month/index.html) |
 
-These schedules, and the mandi files, start with the first deploy after 25 December
-2026. The jobs run in AWS Mumbai: see [Deploy the scheduled jobs](#deploy-the-scheduled-jobs).
+Air quality and mandi prices also have one file per day with everything seen that day,
+for example `air-quality/days/2027-01-15.parquet`.
+
+Everything here except a once-a-day air quality file starts with the first deploy after
+25 December 2026. The two trend stories need history first: about 11 days for air quality
+and four weeks for mandi prices. Until then their pages say how far along they are. The jobs run in AWS Mumbai: see [Deploy the scheduled jobs](#deploy-the-scheduled-jobs).
 
 ## How it fits together
 
@@ -35,11 +42,11 @@ behind each choice are in [docs/design/infra.md](docs/design/infra.md).
 | Folder | What's in it |
 |---|---|
 | `feeds/` | one YAML file per feed: resource id, how old is too old, public or not |
-| `pipeline/` | the Python code: API client, probe, publish, freshness check |
+| `pipeline/` | the Python code: API client, probe, publish, day files, freshness check |
 | `functions/` | the thin AWS Lambda wrapper around `pipeline.publish` |
 | `stories/` | pages built from published files |
 | `sst.config.ts` | the AWS setup |
-| `.github/workflows/` | tests, deploy, story, freshness check |
+| `.github/workflows/` | tests, deploy, stories, freshness check |
 
 ## The probe
 
@@ -160,9 +167,12 @@ issue or pull request.
   while data.gov.in refreshes it; the log shows each page's row count and the API's
   total. For air quality, `latest.*` then keeps the rows fetched in the last 3 hours
   for stations the short pull is missing (`fill_by` in the feed's YAML). Dated copies
-  hold exactly what one pull returned.
+  hold exactly what one pull returned. With `--upload`, a feed with a `natural_key` also
+  adds its rows to that day's file, `<feed>/days/YYYY-MM-DD.parquet`.
 - `freshness`: checks that the public files are recent, for example
-  `python -m pipeline freshness air-quality mandi-prices`. No key needed.
+  `python -m pipeline freshness air-quality mandi-prices`. No key needed. After a first
+  deploy, run each new Lambda once by hand, or the check reports its feed as missing
+  until its first scheduled run.
 
 Two feeds take about 16 requests, so a probe run takes a minute or two.
 Results go to `probe-output/<run time>/`:
@@ -250,7 +260,8 @@ No storage keys are needed: the Lambda writes to the bucket with its own IAM rol
 
    This creates the S3 bucket (anyone can download its files; nobody can list or
    change them), one Lambda per feed and their schedules (air quality
-   at 10 past every hour, mandi prices at 21:40 IST). The `publicUrl`
+   at 10 past every hour, mandi prices at 21:40 IST, states and districts on
+   Mondays). The `publicUrl`
    output is the address of the newest air-quality CSV. Every resource gets the
    tags `project: india-live` and `org: tactical-hacker` (set once in
    `sst.config.ts`, see the design doc).
@@ -287,9 +298,9 @@ python -m pipeline publish air-quality --upload
 Two workflows can be started from the Actions tab:
 
 - **Deploy**: runs the tests, then `sst deploy --stage prod`. Only `main` can be deployed.
-- **Build and publish the story** (also runs every morning at about 09:00 IST): builds the
-  air-quality story from the bucket's newest file and uploads it to
-  `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`.
+- **Build and publish the stories** (also runs every morning at about 09:00 IST): builds
+  every story from the public bucket and uploads each to
+  `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/<story>/index.html`.
 
 A third, **Check published data**, runs every morning and opens an issue if a feed's
 files have gone stale. It needs no setup.
@@ -314,6 +325,14 @@ page. It shows the data as it was when the script ran; the hourly job updates th
 data, not the page; the Story workflow rebuilds the public page every morning. To share
 it, send the file or share
 `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`.
+
+Two more compare days, using the day files:
+
+```bash
+python -m stories.air_quality_week --bucket <bucket>     # this week against last week
+python -m stories.mandi_prices_month --bucket <bucket>   # prices over 30 days
+```
+
 See [stories/README.md](stories/README.md).
 
 ## Tests

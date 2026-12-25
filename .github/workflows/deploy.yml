@@ -1,5 +1,5 @@
 # Test, then deploy the prod stage (sst deploy --stage prod). Nothing else: the
-# Lambdas run on their own schedules, and the story is rebuilt every morning.
+# Lambdas run on their own schedules, and the stories are rebuilt every morning.
 #
 # Started by hand only: Actions tab > "Deploy" > Run workflow. Merging never deploys.
 # The "prod" environment only accepts main: see docs/infra/github-deploy/README.md.
@@ -97,6 +97,6 @@ jobs:
             if [ "$JOB_STATUS" = "success" ] && [ -f .sst/outputs.json ]; then
               jq -r 'to_entries[] | "| \(.key) | \(.value) |"' .sst/outputs.json
               echo
-              echo 'The Lambdas run on schedule. To see new data now, invoke one with `{"feed": "air-quality"}`, then run "Build and publish the story".'
+              echo 'The Lambdas run on schedule. To see new data now, invoke one with `{"feed": "air-quality"}`, then run "Build and publish the stories".'
             fi
           } >> "$GITHUB_STEP_SUMMARY"

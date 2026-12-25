@@ -1,0 +1,38 @@
+/* Styles for the trend stories. stories/trends.py puts this file inside each page. */
+:root { color-scheme: light dark; --page: #ffffff; --ink: #14202a; --ink2: #51616c; --line: #d9dfe2; --series: #257de0; }
+@media (prefers-color-scheme: dark) {
+  :root { --page: #191919; --ink: #eceeed; --ink2: #a5b0b4; --line: #383d3f; --series: #338ced; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
+main { max-width: 960px; margin: 0 auto; padding: 48px 22px 64px; }
+h1 { font-size: 2.2rem; line-height: 1.12; letter-spacing: -.02em; margin: 0 0 20px; text-wrap: balance; }
+h2 { font-size: 1.3rem; line-height: 1.25; margin: 48px 0 8px; }
+p, ul { max-width: 68ch; }
+.lede, footer, figcaption span { color: var(--ink2); }
+.points { list-style: none; padding: 0; }
+.points li { margin: 0 0 12px; }
+.points li:first-child { font-size: 1.2rem; line-height: 1.45; }
+.waiting { border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 28px; margin-top: 20px; }
+.chart { margin: 0; min-width: 0; max-width: 620px; }
+.plot { position: relative; margin-top: 8px; }
+.plot svg { display: block; width: 100%; height: auto; overflow: visible; }
+.plot text { fill: var(--ink2); font-size: 13px; }
+.grid { stroke: var(--line); }
+.line { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; }
+.plot circle { fill: var(--series); stroke: var(--page); stroke-width: 2; opacity: 0; }
+.plot circle:last-of-type, .plot circle.on { opacity: 1; }
+.tip { position: absolute; transform: translate(-50%, calc(-100% - 12px)); pointer-events: none; white-space: nowrap;
+  background: var(--ink); color: var(--page); border-radius: 7px; padding: 4px 10px; font-size: .86rem; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+th, td { text-align: left; padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line); }
+thead th { color: var(--ink2); font-weight: 550; font-size: .86rem; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+th:last-child, td:last-child { padding-right: 0; }
+details { margin-top: 6px; font-size: .92rem; }
+summary { cursor: pointer; color: var(--ink2); width: fit-content; }
+/* The chart shrinks with the screen, so its text has to grow to stay readable. */
+@media (max-width: 560px) { .plot text { font-size: 19px; } }
+footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); font-size: .86rem; overflow-wrap: anywhere; }

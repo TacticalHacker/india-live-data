@@ -39,7 +39,7 @@ jobs:
         id: check
         run: |
           set -o pipefail
-          python -m pipeline freshness air-quality mandi-prices | tee freshness.txt
+          python -m pipeline freshness air-quality mandi-prices lgd-states lgd-districts | tee freshness.txt
 
       - name: Open or close the issue
         if: always() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure')

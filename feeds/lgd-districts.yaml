@@ -4,6 +4,6 @@ title: Local Government Directory (LGD) - Districts
 provider: Ministry of Panchayati Raj (LGD)
 # Resource id found with `find` on 2026-12-18; the title matches.
 resource_id: 37231365-78ba-44d5-ac22-3deec40b9197
-schedule: daily
+schedule: weekly
 stale_after: 7d
 natural_key: []
