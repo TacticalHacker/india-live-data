@@ -1,4 +1,4 @@
-"""Daily Lambda: publish one feed to the public S3 bucket.
+"""Scheduled Lambda: publish one feed to the public S3 bucket.
 
 SST's Cron starts this with an event like ``{"feed": "air-quality"}``. All the
 work happens in ``pipeline.publish``, so the same job runs on a laptop with
@@ -45,7 +45,7 @@ def get_api_key(env: Mapping[str, str] | None = None, ssm_client: Any = None) ->
     name = (env.get("DATAGOV_API_KEY_PARAM") or "").strip()
     if not name:
         raise RuntimeError("Set DATAGOV_API_KEY_PARAM to the Parameter Store name of the "
-                           "data.gov.in key (see README.md, 'Deploy the daily job')")
+                           "data.gov.in key (see README.md, 'Deploy the scheduled jobs')")
     if name in _cached_key:
         return _cached_key[name]
     if ssm_client is None:

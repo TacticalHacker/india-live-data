@@ -1,4 +1,4 @@
-# India Live Data: feed probe (milestone M0)
+# India Live Data
 
 ## Why this repo
 
@@ -9,25 +9,42 @@ is hard to use. You need an API key, the site is slow and often fails, it
 blocks people outside India, and it only shows today's numbers, so yesterday's
 are gone.
 
-This repo will be a free mirror of that data. Every day it will download the
-data, tidy it up, and publish plain files that anyone can download and open in
-Excel or a data tool, with no sign-up. Because it keeps a copy of each day, it
-also builds up a history that nobody else keeps, for questions like "how did
-onion prices move this month?" or "which city's air got worse this week?"
+This repo is a free mirror of that data. On a schedule it downloads the data,
+tidies it up, and publishes plain files that anyone can download and open in
+Excel or a data tool, with no sign-up. Because it keeps a copy of each pull, it
+also builds up a history, for questions like "how did onion prices move this
+month?" or "which city's air got worse this week?"
 
-So far it can test whether each feed can be fetched and save samples, and
-publish one feed (air quality) as Parquet and CSV. The daily job that does this
-runs in AWS Mumbai (first deployed 19 December 2026): see
-[Deploy the daily job](#deploy-the-daily-job). A first data story,
-[Air quality today](stories/air_quality_today/README.md), turns that file into a
-readable page.
+## What it does today
+
+| Data | Updated | Download |
+|---|---|---|
+| Air quality (CPCB) | every hour | [CSV](https://india-live-data.s3.ap-south-1.amazonaws.com/air-quality/latest.csv), [Parquet](https://india-live-data.s3.ap-south-1.amazonaws.com/air-quality/latest.parquet), [details](https://india-live-data.s3.ap-south-1.amazonaws.com/air-quality/latest.json) |
+| Mandi prices (Agmarknet) | every evening, 21:40 IST | [CSV](https://india-live-data.s3.ap-south-1.amazonaws.com/mandi-prices/latest.csv), [Parquet](https://india-live-data.s3.ap-south-1.amazonaws.com/mandi-prices/latest.parquet), [details](https://india-live-data.s3.ap-south-1.amazonaws.com/mandi-prices/latest.json) |
+| Story: [Air quality today](stories/air_quality_today/README.md) | every morning, about 09:00 IST | [Page](https://india-live-data.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html) |
+
+These schedules, and the mandi files, start with the first deploy after 25 December
+2026. The jobs run in AWS Mumbai: see [Deploy the scheduled jobs](#deploy-the-scheduled-jobs).
+
+## How it fits together
+
+[docs/architecture.html](docs/architecture.html) is a one-page diagram of the whole
+system. GitHub shows its source, so download it and open it in a browser. The reasons
+behind each choice are in [docs/design/infra.md](docs/design/infra.md).
+
+| Folder | What's in it |
+|---|---|
+| `feeds/` | one YAML file per feed: resource id, how old is too old, public or not |
+| `pipeline/` | the Python code: API client, probe, publish, freshness check |
+| `functions/` | the thin AWS Lambda wrapper around `pipeline.publish` |
+| `stories/` | pages built from published files |
+| `sst.config.ts` | the AWS setup |
+| `.github/workflows/` | tests, deploy, story, freshness check |
 
 ## The probe
 
-This is the first piece of `india-live-data`: a probe you run on your own PC to
-measure each data.gov.in feed before the real pipeline is built. The folder
-uses the planned repo layout (`feeds/`, `pipeline/`, `tests/`), so the full
-pipeline grows from here.
+The probe runs on your own PC and measures a data.gov.in feed. Use it before
+adding a feed to the scheduled jobs.
 
 For each feed the probe reports:
 
@@ -113,7 +130,7 @@ pip install -r requirements-dev.txt
 
 That's all the story needs, because it reads the public bucket. To invoke the
 Lambda from the terminal you also need the AWS CLI (`brew install awscli`) and a
-profile for account `120221317545` (see [Deploy the daily job](#deploy-the-daily-job)).
+profile for account `120221317545` (see [Deploy the scheduled jobs](#deploy-the-scheduled-jobs)).
 To run the probe or a local publish, add your key to `.env` as above and stay on an
 Indian network.
 
@@ -137,11 +154,15 @@ issue or pull request.
   a `'` in front.
 - `publish`: downloads whole feeds and writes `<feed>.parquet`, `<feed>.csv` and
   `<feed>.json` (row count, column types, credit line) under `publish-output/`.
-  Add `--upload` to copy them to the public S3 bucket. This is the daily job; the
+  Add `--upload` to copy them to the public S3 bucket. This is the scheduled job; the
   Lambda runs the same code. Feeds marked `public: false` (Udyam) are refused.
   It publishes however many rows the API returns. That can be only part of a feed
-  while data.gov.in refreshes it, and `latest.*` is replaced either way; the log
-  shows each page's row count and the API's total.
+  while data.gov.in refreshes it; the log shows each page's row count and the API's
+  total. For air quality, `latest.*` then keeps the rows fetched in the last 3 hours
+  for stations the short pull is missing (`fill_by` in the feed's YAML). Dated copies
+  hold exactly what one pull returned.
+- `freshness`: checks that the public files are recent, for example
+  `python -m pipeline freshness air-quality mandi-prices`. No key needed.
 
 Two feeds take about 16 requests, so a probe run takes a minute or two.
 Results go to `probe-output/<run time>/`:
@@ -167,9 +188,9 @@ API button and copy the id after `/resource/` in the URL. Paste it as
 `resource_id:` in the feed's YAML file, then probe it, for example
 `run probe udyam-registrations`.
 
-## Deploy the daily job
+## Deploy the scheduled jobs
 
-The daily job runs in AWS Lambda in Mumbai and publishes to a public S3 bucket in
+Each feed's job runs in AWS Lambda in Mumbai and publishes to a public S3 bucket in
 the same region. The design and the reasons are in
 [docs/design/infra.md](docs/design/infra.md); the setup is in `sst.config.ts`.
 Deploying is a manual step: nothing deploys on push.
@@ -228,12 +249,13 @@ No storage keys are needed: the Lambda writes to the bucket with its own IAM rol
    ```
 
    This creates the S3 bucket (anyone can download its files; nobody can list or
-   change them), the Lambda and its daily 07:30 IST schedule. The `publicUrl`
+   change them), one Lambda per feed and their schedules (air quality
+   at 10 past every hour, mandi prices at 21:40 IST). The `publicUrl`
    output is the address of the newest air-quality CSV. Every resource gets the
    tags `project: india-live` and `org: tactical-hacker` (set once in
    `sst.config.ts`, see the design doc).
 
-5. Run it once by hand instead of waiting for 07:30. In the AWS console, open the
+5. To run one by hand instead of waiting for its schedule: in the AWS console, open the
    Lambda named in the `airQualityFunction` output, and test it with the event
    `{"feed": "air-quality"}`. Or from a terminal:
 
@@ -262,14 +284,17 @@ python -m pipeline publish air-quality --upload
 
 ### Deploy from GitHub Actions
 
-Two workflows can be started by hand from the Actions tab:
+Two workflows can be started from the Actions tab:
 
 - **Deploy**: runs the tests, then `sst deploy --stage prod`. Only `main` can be deployed.
-- **Build and publish the story**: builds the air-quality story from the bucket's
-  newest file and uploads it to
+- **Build and publish the story** (also runs every morning at about 09:00 IST): builds the
+  air-quality story from the bucket's newest file and uploads it to
   `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`.
 
-Invoke the Lambda yourself in between. Both need a one-time AWS and GitHub setup:
+A third, **Check published data**, runs every morning and opens an issue if a feed's
+files have gone stale. It needs no setup.
+
+The first two need a one-time AWS and GitHub setup:
 [docs/infra/github-deploy/](docs/infra/github-deploy/README.md).
 
 ## Data stories
@@ -277,7 +302,7 @@ Invoke the Lambda yourself in between. Both need a one-time AWS and GitHub setup
 `stories/` turns a published feed into a short page people can read. The first
 one, [Air quality today](stories/air_quality_today/README.md), answers "who is
 breathing the worst air right now, and what is causing it?" from the air-quality
-file the daily job publishes:
+file the hourly job publishes:
 
 ```bash
 python -m stories.air_quality_today --bucket <bucket>   # from the deployed job's latest file
@@ -285,9 +310,9 @@ python -m stories.air_quality_today                     # or after `python -m pi
 ```
 
 It writes `publish-output/stories/air-quality-today/index.html`, one self-contained
-page. It shows the data as it was when the script ran; the daily job updates the
-data, not the page, so rebuild it to refresh. To share it, send the file, or upload it
-to the public bucket (the Story workflow does this) and share
+page. It shows the data as it was when the script ran; the hourly job updates the
+data, not the page; the Story workflow rebuilds the public page every morning. To share
+it, send the file or share
 `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`.
 See [stories/README.md](stories/README.md).
 

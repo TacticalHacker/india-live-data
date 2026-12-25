@@ -1,12 +1,15 @@
 # india-live-data
 
-Python pipeline that pulls open data from api.data.gov.in. Right now it is
-milestone M0: a probe (`python -m pipeline check|probe|find|export`) that
-measures each feed in `feeds/*.yaml` and saves samples under `probe-output/`.
+Python pipeline that pulls open data from api.data.gov.in and publishes it as plain
+files in a public S3 bucket: air quality hourly, mandi prices daily. A probe
+(`python -m pipeline check|probe|find|export`) measures each feed in `feeds/*.yaml`
+and saves samples under `probe-output/`.
 
 - Code: `pipeline/` (`api.py` client, `probe.py`, `config.py`, `envfile.py`, `__main__.py` CLI)
-- Daily job: `pipeline/publish.py` (fetch, Parquet + CSV, upload to S3); Lambda wrapper in
-  `functions/src/ild_functions/daily.py`; infra in `sst.config.ts`, design in `docs/design/infra.md`
+- Scheduled job: `pipeline/publish.py` (fetch, Parquet + CSV, upload to S3); Lambda wrapper in
+  `functions/src/ild_functions/daily.py`; infra in `sst.config.ts`, design in `docs/design/infra.md`,
+  diagram in `docs/architecture.html` (update both when the system changes)
+- Every feed with a job in `sst.config.ts` is also listed in `.github/workflows/freshness.yml`
 - Feeds with `public: false` (Udyam) must never be published
 - Feeds: one YAML per feed in `feeds/`
 - Data stories: `stories/<name>/` read published files and write a page to `publish-output/stories/`

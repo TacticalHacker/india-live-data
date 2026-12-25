@@ -14,6 +14,7 @@ import duckdb
 import pytest
 
 from pipeline.config import FEEDS_DIR, load_feeds
+from pipeline.freshness import check_feed
 from pipeline.publish import (PublishError, S3Target, credit_line, fetch_all, object_keys,
                               publish_feed, upload, write_outputs)
 from tests.fakeapi import FakeResponse, load_sample
@@ -25,10 +26,17 @@ FIXED = datetime(2026, 12, 18, 2, 0, 0, tzinfo=timezone.utc)
 class FakeS3:
     def __init__(self):
         self.uploads: list[tuple[str, str, str, dict]] = []
+        self.objects: dict[str, bytes] = {}
 
     def upload_file(self, filename, bucket, key, ExtraArgs=None):
         assert Path(filename).is_file()
         self.uploads.append((filename, bucket, key, ExtraArgs or {}))
+        self.objects[key] = Path(filename).read_bytes()
+
+    def download_file(self, bucket, key, filename):
+        if key not in self.objects:
+            raise FileNotFoundError(key)
+        Path(filename).write_bytes(self.objects[key])
 
 
 TARGET = S3Target(bucket="ild-data")
@@ -300,3 +308,112 @@ def test_no_rows_at_all_publishes_nothing(tmp_path):
     with pytest.raises(PublishError, match="no rows"):
         publish_feed(make_client(api), air_quality(), tmp_path, target=TARGET, s3_client=s3)
     assert s3.uploads == []
+
+
+# --- latest.* keeps recent rows for stations a short pull is missing ------------------
+
+def _reading(station, value, state="Testland"):
+    return {"state": state, "city": "Testpur", "station": station, "pollutant_id": "PM10",
+            "avg_value": value, "last_update": "18-12-2026 07:00:00"}
+
+
+class Bucket:
+    """Publishes made-up pulls one after another into one fake bucket."""
+
+    def __init__(self, tmp_path):
+        self.s3, self.tmp, self.logs = FakeS3(), tmp_path, []
+
+    def pull(self, hour, rows, minute=0):
+        api = make_api()
+        api.script.append(FakeResponse(200, json.dumps(
+            {"title": "t", "total": len(rows), "count": len(rows), "records": rows})))
+        at = datetime(2026, 12, 18, hour, minute, tzinfo=timezone.utc)
+        return publish_feed(make_client(api), air_quality(), self.tmp / f"{hour}-{minute}",
+                            target=TARGET, s3_client=self.s3, now=lambda: at,
+                            log=self.logs.append)
+
+    def read(self, key):
+        path = self.tmp / "read.parquet"
+        path.write_bytes(self.s3.objects[key])
+        return dict(duckdb.connect().execute(
+            "SELECT station, avg_value FROM read_parquet(?) ORDER BY 1", [str(path)]).fetchall())
+
+    def latest(self):
+        return self.read("air-quality/latest.parquet")
+
+
+def test_a_short_pull_keeps_recent_rows_in_latest_but_not_in_the_dated_copy(tmp_path):
+    b = Bucket(tmp_path)
+    b.pull(2, [_reading("A", "10"), _reading("B", "20")])
+    result = b.pull(3, [_reading("A", "11")])
+    assert b.latest() == {"A": 11, "B": 20}                      # A is new, B is kept
+    assert b.read("air-quality/2026/12/18/air-quality-20261218T030000Z.parquet") == {"A": 11}
+    assert result.rows == 1
+    manifest = json.loads(b.s3.objects["air-quality/latest.json"])
+    assert manifest["rows"] == 2 and manifest["rows_from_earlier_pulls"] == 1
+    csv_lines = b.s3.objects["air-quality/latest.csv"].decode("utf-8-sig").splitlines()
+    assert len(csv_lines) == 3
+
+
+def test_kept_rows_drop_out_after_stale_after(tmp_path):
+    b = Bucket(tmp_path)
+    b.pull(2, [_reading("A", "10"), _reading("B", "20")])
+    for hour in (3, 4, 5):                                       # stale_after is 3h
+        b.pull(hour, [_reading("A", str(hour))])
+        assert b.latest() == {"A": hour, "B": 20}
+    b.pull(5, [_reading("A", "9")], minute=1)
+    assert b.latest() == {"A": 9}
+
+
+def test_filling_copes_with_a_column_that_changed_type(tmp_path):
+    b = Bucket(tmp_path)
+    b.pull(2, [_reading("B", "20.5")])
+    b.pull(3, [_reading("A", "odd")])
+    assert b.latest() == {"A": "odd", "B": "20.5"}
+
+
+def test_a_broken_earlier_file_never_blocks_the_publish(tmp_path):
+    b = Bucket(tmp_path)
+    b.s3.objects["air-quality/latest.parquet"] = b"not parquet"
+    b.pull(3, [_reading("A", "11")])
+    assert b.latest() == {"A": 11}
+    assert any("not filled" in m for m in b.logs)
+
+
+# --- freshness ------------------------------------------------------------------------
+
+class _Web:
+    def __init__(self, status, text):
+        self.resp = FakeResponse(status, text)
+        self.resp.json = lambda: json.loads(text)
+
+    def get(self, url, timeout=None):
+        assert url == "https://x/air-quality/latest.json"
+        return self.resp
+
+
+@pytest.mark.parametrize("status,text,ok", [
+    (200, '{"fetched_at": "2026-12-17T23:30:00Z", "rows": 9}', True),
+    (200, '{"fetched_at": "2026-12-17T22:59:00Z", "rows": 9}', False),   # over 3 hours old
+    (200, "<html>", False),
+    (403, "", False),
+])
+def test_freshness(status, text, ok):
+    assert check_feed(air_quality(), "https://x/", session=_Web(status, text), now=FIXED)[0] is ok
+
+
+def test_bad_stale_after_is_rejected(tmp_path):
+    (tmp_path / "x.yaml").write_text(f"name: x\ntitle: X\nresource_id: {AQ}\nstale_after: soon\n")
+    with pytest.raises(ValueError, match="stale_after"):
+        load_feeds(tmp_path)
+
+
+def test_every_scheduled_feed_is_public_and_checked_for_freshness():
+    import re
+
+    config = (ROOT / "sst.config.ts").read_text(encoding="utf-8")
+    scheduled = re.findall(r'^      feed: "([a-z-]+)"', config, re.M)
+    checked = (ROOT / ".github/workflows/freshness.yml").read_text(encoding="utf-8")
+    assert scheduled == ["air-quality", "mandi-prices"]
+    for name in scheduled:
+        assert load_feeds()[name].public and name in checked

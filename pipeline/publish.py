@@ -1,6 +1,6 @@
 """Fetch one feed in full and publish it as Parquet and CSV.
 
-This is the daily job. It runs the same way on a laptop and in AWS Lambda:
+This is the scheduled job. It runs the same way on a laptop and in AWS Lambda:
 
     python -m pipeline publish air-quality            # files under publish-output/
     python -m pipeline publish air-quality --upload   # and copy them to S3
@@ -15,7 +15,8 @@ Steps:
 3. Write ``<feed>.parquet``, ``<feed>.csv`` and ``<feed>.json`` (a manifest with
    row count, columns and the credit line data.gov.in's licence asks for).
 4. Optionally upload them to S3 twice: a dated copy that is never overwritten,
-   and ``latest.*`` that always points at the newest pull.
+   and ``latest.*``, the newest data. For a feed with ``fill_by``, latest.* also keeps
+   recent rows for places a short pull is missing.
 
 Feeds that can hold personal data (``public: false`` in their YAML) are refused
 here, so they never reach the public bucket.
@@ -37,7 +38,7 @@ from .probe import NULL_LIKE, TYPE_CANDIDATES, _qi, write_jsonl_gz
 
 DEFAULT_PAGE_SIZE = 1000
 # A safety stop: the biggest public feed today (mandi prices) has about 18,000 rows.
-# Udyam has 47 million and must never be pulled by the daily job.
+# Udyam has 47 million and must never be pulled by the scheduled job.
 DEFAULT_MAX_ROWS = 200_000
 
 LICENCE = "Government Open Data License - India (GODL)"
@@ -69,6 +70,8 @@ class PublishResult:
     columns: list[dict[str, str]] = field(default_factory=list)
     requests: int = 0
     uploaded: list[str] = field(default_factory=list)
+    # The files for latest.*, when they differ from this pull's own (see fill_latest).
+    latest_files: dict[str, Path] = field(default_factory=dict)
 
 
 def credit_line(feed: Feed) -> str:
@@ -101,7 +104,7 @@ def fetch_all(client: DataGovClient, feed: Feed, *, page_size: int = DEFAULT_PAG
             meta = {k: v for k, v in resp.data.items() if k != "records"}
             if total is not None and total > max_rows:
                 raise PublishError(f"{feed.name} has {total:,} rows, over the {max_rows:,} "
-                                   "limit for the daily job. Backfill it on a laptop instead.")
+                                   "limit for the scheduled job. Backfill it on a laptop instead.")
         page = resp.records
         rows.extend(page)
         # Log what the API says about each page, so a short pull can be traced in the logs.
@@ -185,27 +188,37 @@ def write_outputs(rows: list[dict[str, Any]], feed: Feed, out_dir: Path, fetched
     con.execute(f"CREATE TABLE out AS SELECT {', '.join(selects)} FROM clean")
     count = con.execute("SELECT count(*) FROM out").fetchone()[0]
 
+    files = _export(con, "out", feed, out_dir, fetched_iso, described, meta.get("updated_date"))
+    con.close()
+    raw.unlink()
+    return PublishResult(feed=feed.name, rows=count, fetched_at=fetched_iso, files=files,
+                         columns=described)
+
+
+def _export(con: duckdb.DuckDBPyConnection, table: str, feed: Feed, out_dir: Path,
+            fetched_iso: str, described: list[dict[str, str]], source_updated: Any,
+            extra: dict[str, Any] | None = None) -> dict[str, Path]:
+    """Write one DuckDB table as Parquet, CSV and a manifest; ``extra`` goes in the manifest."""
+    count = con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
     credit = credit_line(feed)
     parquet = out_dir / f"{feed.name}.parquet"
     kv = "{" + ", ".join(f"{k}: {_sql_str(v)}" for k, v in {
         "source": credit, "licence": LICENCE, "feed": feed.name,
         "resource_id": feed.resource_id, "fetched_at": fetched_iso}.items()) + "}"
-    con.execute(f"COPY out TO {_sql_str(str(parquet))} "
+    con.execute(f"COPY {table} TO {_sql_str(str(parquet))} "
                 f"(FORMAT parquet, COMPRESSION zstd, KV_METADATA {kv})")
 
     # CSV with a UTF-8 byte order mark, so Excel shows Indian scripts correctly
     # (the same choice as `run export`). The credit line is in the manifest, not
     # the CSV, so the CSV stays a plain table any tool can read.
     plain = out_dir / f"{feed.name}.nobom.csv"
-    con.execute(f"COPY out TO {_sql_str(str(plain))} (FORMAT csv, HEADER true)")
-    con.close()
+    con.execute(f"COPY {table} TO {_sql_str(str(plain))} (FORMAT csv, HEADER true)")
     csv_path = out_dir / f"{feed.name}.csv"
     with open(csv_path, "wb") as dst, open(plain, "rb") as src:
         dst.write(b"\xef\xbb\xbf")
         while chunk := src.read(1 << 20):
             dst.write(chunk)
     plain.unlink()
-    raw.unlink()
 
     manifest = {
         "feed": feed.name,
@@ -213,9 +226,10 @@ def write_outputs(rows: list[dict[str, Any]], feed: Feed, out_dir: Path, fetched
         "provider": feed.provider,
         "resource_id": feed.resource_id,
         "source_url": f"https://api.data.gov.in/resource/{feed.resource_id}",
-        "source_updated": meta.get("updated_date"),
+        "source_updated": source_updated,
         "fetched_at": fetched_iso,
         "rows": count,
+        **(extra or {}),
         "columns": described,
         "licence": LICENCE,
         "licence_url": LICENCE_URL,
@@ -225,9 +239,42 @@ def write_outputs(rows: list[dict[str, Any]], feed: Feed, out_dir: Path, fetched
     manifest_path = out_dir / f"{feed.name}.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
                              encoding="utf-8")
-    return PublishResult(feed=feed.name, rows=count, fetched_at=fetched_iso,
-                         files={"parquet": parquet, "csv": csv_path, "manifest": manifest_path},
-                         columns=described)
+    return {"parquet": parquet, "csv": csv_path, "manifest": manifest_path}
+
+
+def fill_latest(result: PublishResult, previous: Path, feed: Feed, out_dir: Path,
+                source_updated: Any = None) -> int:
+    """Top up latest.* with recent rows for places this pull is missing; returns how many.
+
+    A place (``feed.fill_by``, for example one station) that is in the new pull uses only
+    its new rows. One that isn't keeps its rows from ``previous``, the last latest.parquet,
+    if we fetched them within ``stale_after``. Kept rows keep their own fetched_at, so
+    they drop out after that time and anyone can tell them apart.
+    """
+    if feed.max_age is None:
+        return 0
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fetched = datetime.fromisoformat(result.fetched_at.replace("Z", "+00:00"))
+    cutoff = (fetched - feed.max_age).strftime("%Y-%m-%d %H:%M:%S")
+    same_place = " AND ".join(f"n.{_qi(c)} IS NOT DISTINCT FROM p.{_qi(c)}" for c in feed.fill_by)
+    con = duckdb.connect(config={"home_directory": str(out_dir)})
+    try:
+        con.execute("CREATE TABLE new AS SELECT * FROM read_parquet(?)",
+                    [str(result.files["parquet"])])
+        con.execute(f"CREATE TABLE kept AS SELECT * FROM read_parquet(?) p "
+                    f"WHERE p.fetched_at >= TIMESTAMP {_sql_str(cutoff)} "
+                    f"AND NOT EXISTS (SELECT 1 FROM new n WHERE {same_place})", [str(previous)])
+        kept = con.execute("SELECT count(*) FROM kept").fetchone()[0]
+        if not kept:
+            return 0
+        con.execute("CREATE TABLE filled AS SELECT * FROM new UNION ALL BY NAME SELECT * FROM kept")
+        described = [{"name": r[0], "type": "TIMESTAMP (UTC)" if r[0] == "fetched_at" else r[1]}
+                     for r in con.execute("DESCRIBE filled").fetchall()]
+        result.latest_files = _export(con, "filled", feed, out_dir, result.fetched_at, described,
+                                      source_updated, {"rows_from_earlier_pulls": kept})
+    finally:
+        con.close()
+    return kept
 
 
 # -- upload ----------------------------------------------------------------------------
@@ -287,17 +334,40 @@ def object_keys(result: PublishResult, prefix: str = "") -> dict[str, list[str]]
             for kind in result.files}
 
 
+def _s3_client(target: S3Target) -> Any:
+    import boto3  # only needed when uploading
+    return boto3.client("s3", region_name=target.region, endpoint_url=target.endpoint_url)
+
+
+def _fill_from_bucket(result: PublishResult, feed: Feed, target: S3Target, s3_client: Any,
+                      out_dir: Path, source_updated: Any, log: Callable[[str], None]) -> None:
+    """Run fill_latest against the bucket's current latest.parquet.
+
+    Filling is a bonus: if it fails for any reason, the pull is published as it is.
+    """
+    folder = out_dir / "latest"
+    folder.mkdir(parents=True, exist_ok=True)
+    previous = folder / "previous.parquet"
+    try:
+        s3_client.download_file(target.bucket, object_keys(result, target.prefix)["parquet"][1],
+                                str(previous))
+        kept = fill_latest(result, previous, feed, folder, source_updated)
+        log(f"  [{feed.name}]: kept [{kept:,}] rows from earlier pulls in latest.*")
+    except Exception as exc:  # noqa: BLE001 - boto3, DuckDB or file errors: never block a publish
+        result.latest_files = {}
+        log(f"  [{feed.name}]: latest.* not filled from earlier pulls: "
+            f"[{type(exc).__name__}: {exc}]")
+
+
 def upload(result: PublishResult, target: S3Target, s3_client: Any = None) -> list[str]:
     """Upload the files. Dated copies go first, latest.* last, so latest never points at
     a run that only half uploaded."""
-    if s3_client is None:
-        import boto3  # only needed when uploading
-        s3_client = boto3.client("s3", region_name=target.region,
-                                 endpoint_url=target.endpoint_url)
+    s3_client = s3_client or _s3_client(target)
     keys = object_keys(result, target.prefix)
     done: list[str] = []
     for position in (0, 1):
-        for kind, path in result.files.items():
+        files = result.latest_files if position == 1 and result.latest_files else result.files
+        for kind, path in files.items():
             key = keys[kind][position]
             extra = {"ContentType": CONTENT_TYPES[kind]}
             if position == 1:
@@ -327,6 +397,10 @@ def publish_feed(client: DataGovClient, feed: Feed, out_dir: Path, *,
     result.requests = client.requests_made
     log(f"  wrote [{result.rows:,}] rows to [{out_dir}]")
     if target is not None:
+        s3_client = s3_client or _s3_client(target)
+        if feed.fill_by:
+            _fill_from_bucket(result, feed, target, s3_client, out_dir,
+                              meta.get("updated_date"), log)
         keys = upload(result, target, s3_client=s3_client)
         log(f"  uploaded [{len(keys)}] files to [s3://{target.bucket}]")
     return result

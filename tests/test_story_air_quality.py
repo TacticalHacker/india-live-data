@@ -3,7 +3,7 @@
 All data here is SYNTHETIC: made-up towns ("Testpur", "Samplegarh") in made-up
 states, with values chosen to exercise the rules. None of it is a real reading,
 and none of it appears in the real story page, which is built from the file the
-daily job publishes.
+hourly job publishes.
 """
 from __future__ import annotations
 

@@ -1,14 +1,15 @@
 # GitHub Actions: one-time AWS and GitHub setup
 
-There are two workflows, both started by hand from the Actions tab:
+There are two workflows that use AWS. Deploy is started by hand from the Actions tab;
+the story also runs every morning:
 
 | Workflow | File | What it does | GitHub environment | AWS role |
 |---|---|---|---|---|
 | **Deploy** | `.github/workflows/deploy.yml` | the tests, then `sst deploy --stage prod` | `prod` | `india-live-data-github-deploy` |
 | **Build and publish the story** | `.github/workflows/story.yml` | reads `air-quality/latest.parquet` from the public bucket, builds the story, uploads `index.html`, `story.md` and `summary.json` to `stories/air-quality-today/` | `story` | `india-live-data-github-story` |
 
-Neither runs the Lambda: you invoke it yourself in between (AWS console, test event
-`{"feed": "air-quality"}`).
+Neither runs the Lambdas: they run on their own schedule, or you invoke one yourself (AWS
+console, test event `{"feed": "air-quality"}`).
 
 Both sign in to AWS with GitHub's OIDC: GitHub hands the run a short-lived token, and
 AWS swaps it for temporary credentials of one IAM role. No AWS keys are stored in
@@ -94,7 +95,8 @@ are needed.
 
 1. Actions > **Deploy** > Run workflow > `main`. The run summary lists SST's
    outputs (bucket, Lambda name).
-2. Invoke the air-quality Lambda yourself with `{"feed": "air-quality"}`.
+2. Wait for the next hourly run, or invoke the air-quality Lambda yourself with
+   `{"feed": "air-quality"}`.
 3. Actions > **Build and publish the story** > Run workflow. The run summary shows the
    page address,
    `https://<bucket>.s3.ap-south-1.amazonaws.com/stories/air-quality-today/index.html`,

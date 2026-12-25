@@ -6,7 +6,7 @@
 [project]
 name = "india-live-data"
 version = "0.1.0"
-description = "Daily mirror of data.gov.in feeds as Parquet and CSV"
+description = "Scheduled mirror of data.gov.in feeds as Parquet and CSV"
 requires-python = ">=3.10"
 dependencies = [
     "requests>=2.31",

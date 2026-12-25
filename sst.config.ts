@@ -4,7 +4,7 @@
  * india-live-data infrastructure. The design and the reasons behind it are in
  * docs/design/infra.md; the deploy steps are in README.md.
  *
- * - A daily Cron in AWS Mumbai (ap-south-1) starts a Python Lambda, because
+ * - Crons in AWS Mumbai (ap-south-1) start one Python Lambda per feed, because
  *   api.data.gov.in only answers from Indian networks.
  * - The Lambda runs `pipeline.publish` for one feed and uploads Parquet, CSV
  *   and a JSON manifest to a public S3 bucket in the same region. It writes
@@ -79,6 +79,7 @@ export default $config({
       bucket: isProd ? $app.name : prefix.toLowerCase(),
       scheduleGroup: prefix,
       airQuality: `${prefix}-air-quality`,
+      mandiPrices: `${prefix}-mandi-prices`,
     };
 
     // --- Secret: the data.gov.in key in Parameter Store ------------------------------
@@ -98,49 +99,73 @@ export default $config({
       transform: { bucket: { bucket: names.bucket } },
     });
 
-    // --- Daily job ------------------------------------------------------------------
+    // --- Scheduled jobs --------------------------------------------------------------
     // EventBridge Scheduler schedules can't carry tags, but the group they sit in can,
     // so the schedules go in a tagged group of our own instead of "default".
     const schedules = new aws.scheduler.ScheduleGroup("Schedules", {
       name: names.scheduleGroup,
     });
 
-    // One Cron per feed. Start with air quality: small (about 4,000 rows), no
-    // personal data. Add a feed by copying this block with another event.feed.
-    const airQuality = new sst.aws.CronV2("AirQualityDaily", {
-      schedule: "cron(30 7 * * ? *)", // 07:30 every day
-      timezone: "Asia/Kolkata",
-      event: { feed: "air-quality" },
-      retries: 1,
-      transform: {
-        schedule: { name: names.airQuality, groupName: schedules.name },
-        role: { name: `${names.airQuality}-schedule` },
-      },
-      function: {
-        name: names.airQuality,
-        handler: "functions/src/ild_functions/daily.handler",
-        runtime: "python3.12",
-        architecture: "x86_64",
-        timeout: "5 minutes",
-        memory: "1024 MB",
-        // link gives the Lambda's IAM role access to the bucket.
-        link: [bucket],
-        // Read the API key parameter, nothing else in Parameter Store. Decrypting with
-        // the AWS-managed aws/ssm key needs no extra KMS permission.
-        permissions: [{ actions: ["ssm:GetParameter"], resources: [apiKeyParamArn] }],
-        environment: {
-          DATAGOV_API_KEY_PARAM: apiKeyParam,
-          DATA_BUCKET: bucket.name,
-        },
+    // One Cron and one Lambda per feed; they all run the same handler. `id` is the name
+    // SST tracks the resources by: changing it recreates them, and that fails because the
+    // old ones still hold the same AWS names.
+    const feedJob = (
+      id: string,
+      job: { feed: string; name: string; schedule: string; timeout: "5 minutes" | "15 minutes" },
+    ) =>
+      new sst.aws.CronV2(id, {
+        schedule: job.schedule as `cron(${string})`,
+        timezone: "Asia/Kolkata",
+        event: { feed: job.feed },
+        retries: 1,
         transform: {
-          role: { name: `${names.airQuality}-lambda` },
-          // SST ignores later changes to a log group's name; this one follows the Lambda's.
-          logGroup: (args, opts) => {
-            args.name = `/aws/lambda/${names.airQuality}`;
-            opts.ignoreChanges = [];
+          schedule: { name: job.name, groupName: schedules.name },
+          role: { name: `${job.name}-schedule` },
+        },
+        function: {
+          name: job.name,
+          handler: "functions/src/ild_functions/daily.handler",
+          runtime: "python3.12",
+          architecture: "x86_64",
+          timeout: job.timeout,
+          memory: "1024 MB",
+          // link gives the Lambda's IAM role access to the bucket.
+          link: [bucket],
+          // Read the API key parameter, nothing else in Parameter Store. Decrypting with
+          // the AWS-managed aws/ssm key needs no extra KMS permission.
+          permissions: [{ actions: ["ssm:GetParameter"], resources: [apiKeyParamArn] }],
+          environment: {
+            DATAGOV_API_KEY_PARAM: apiKeyParam,
+            DATA_BUCKET: bucket.name,
+          },
+          transform: {
+            role: { name: `${job.name}-lambda` },
+            // SST ignores later changes to a log group's name; this one follows the Lambda's.
+            logGroup: (args, opts) => {
+              args.name = `/aws/lambda/${job.name}`;
+              opts.ignoreChanges = [];
+            },
           },
         },
-      },
+      });
+
+    // Air quality: about 4,000 rows, refreshed hourly. The refresh seen at 07:30 starts
+    // around :15 to :27 and refills the feed state by state, so run late in that cycle.
+    // The id says "Daily" from when it was; see the note on `id` above.
+    const airQuality = feedJob("AirQualityDaily", {
+      feed: "air-quality",
+      name: names.airQuality,
+      schedule: "cron(10 * * * ? *)", // 10 minutes past every hour
+      timeout: "5 minutes",
+    });
+
+    // Mandi prices: about 18,000 rows for the current day, so run in the evening, once
+    // markets have reported. 18 pages from a slow API: allow longer.
+    const mandiPrices = feedJob("MandiPricesDaily", {
+      feed: "mandi-prices",
+      name: names.mandiPrices,
+      schedule: "cron(40 21 * * ? *)", // 21:40 every day
+      timeout: "15 minutes",
     });
 
     return {
@@ -149,6 +174,7 @@ export default $config({
         ? $interpolate`https://${bucket.name}.s3.${REGION}.amazonaws.com/air-quality/latest.csv`
         : "private (not the prod stage)",
       airQualityFunction: airQuality.nodes.function.name,
+      mandiPricesFunction: mandiPrices.nodes.function.name,
       apiKeyParameter: apiKeyParam,
     };
   },
